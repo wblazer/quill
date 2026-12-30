@@ -4,6 +4,36 @@
 extern "C" size_t outline(const char *, size_t, void *,
                           void (*)(void *, size_t, const char *, size_t));
 
+class TypefaceSelect : public QComboBox {
+public:
+  explicit TypefaceSelect(const QFont &font) {
+    setAccessibleName("Typeface");
+    setSizeAdjustPolicy(AdjustToMinimumContentsLengthWithIcon);
+    setMinimumContentsLength(12);
+    setMaxVisibleItems(8);
+    auto list = new QListView;
+    list->setUniformItemSizes(true);
+    list->setMinimumWidth(280);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setView(list);
+    addItems(QFontDatabase::families());
+    setCurrentText(font.family());
+    if (currentText() != font.family())
+      setCurrentText(QFontInfo(font).family());
+  }
+
+protected:
+  void paintEvent(QPaintEvent *event) override {
+    QComboBox::paintEvent(event);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(palette().color(QPalette::ButtonText), 1.5,
+                  Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.translate(width() - 17, height() / 2);
+    p.drawPolyline(QPolygon{{-4, -2}, {0, 2}, {4, -2}});
+  }
+};
+
 void Editor::insertFromMimeData(const QMimeData *d) {
   if (!markdown.pasteImage(d) && d->hasText())
     insertPlainText(d->text());
@@ -127,28 +157,30 @@ void Window::theme() {
   edit.setTabStopDistance(QFontMetricsF(f).horizontalAdvance(' ') * 4);
   QFont ui(config.value("editor/uiFont", "Sans Serif").toString());
   ui.setPixelSize(15);
+  QApplication::setFont(ui);
   setFont(ui);
   setStyleSheet(QString(R"(
     QLineEdit#query, QListWidget#choices, QTextEdit#source {color:%1;background:transparent;border:none;selection-background-color:%2;selection-color:%1}
     QLabel#title {color:%7;font-size:14px;font-weight:500}
     QLabel#notice {color:%4;font-size:14px}
     QFrame#panel {background:%5;border:1px solid %2;border-radius:16px}
-    QFileDialog, QFileDialog QWidget {background:%5;color:%1;selection-color:%1;selection-background-color:%2}
-    QFileDialog QAbstractItemView, QFileDialog QLineEdit {background:%6;color:%1}
-    QFileDialog QPushButton {padding:6px 12px;border-radius:6px;background:%2}
-    QFileDialog QPushButton:focus {border:1px solid %3}
     #panel QScrollArea {background:transparent}
     #panel QLabel {color:%1}
+    #panel QLabel#unit {color:%3;font-size:14px}
     #panel QLabel#heading {font-size:18px;font-weight:500;padding-bottom:10px}
     #panel QComboBox, #panel QPushButton {background:%6;color:%1;border:1px solid transparent;border-radius:8px;min-height:32px;padding:0 10px}
     #panel QSpinBox {background:%6;color:%1;border-radius:8px;min-height:34px;selection-background-color:%2;selection-color:%1}
     #panel QSpinBox::up-button, #panel QSpinBox::down-button {width:0;height:0;border:none}
     #panel QSpinBox:focus {background:%2}
-    #panel QComboBox::drop-down {border:none;width:24px}
+    #panel QComboBox {padding-right:26px}
+    #panel QComboBox::drop-down {border:none;width:0}
+    #panel QComboBox::down-arrow {image:none}
     #panel QPushButton {background:transparent;color:%3}
     #panel QPushButton#save, #panel QPushButton:hover {background:%2;color:%1}
     #panel QPushButton:focus, #panel QComboBox:focus {background:%2;border-color:%3;color:%1}
-    #panel QComboBox QAbstractItemView {background:%5;color:%1;selection-background-color:%2;selection-color:%1}
+    #panel QComboBox QAbstractItemView {background:%5;color:%1;selection-background-color:%2;selection-color:%1;outline:none;border:1px solid %2;padding:4px}
+    #panel QComboBox QAbstractItemView::item {padding:7px 10px;border-radius:6px}
+    #panel QComboBox QAbstractItemView::item:selected {background:%2;color:%1}
     QLineEdit#query {padding:10px 12px;font-size:18px}
     QListWidget#choices {outline:none}
     QListWidget#choices::item {padding:9px 12px;border-radius:8px}
@@ -572,9 +604,8 @@ void Window::action(QString id) {
   if (id == "folder") {
     if (!flush())
       return;
-    auto dir = QFileDialog::getExistingDirectory(
-        this, "Choose folder", store.folder,
-        QFileDialog::ShowDirsOnly | QFileDialog::DontUseNativeDialog);
+    auto dir =
+        QFileDialog::getExistingDirectory(this, "Choose folder", store.folder);
     if (!dir.isEmpty())
       directory(dir);
     return;
@@ -711,14 +742,10 @@ void Window::settings() {
   form->setColumnStretch(0, 1);
   auto heading = new QLabel("Writing settings");
   heading->setObjectName("heading");
-  form->addWidget(heading, 0, 0, 1, 4);
+  form->addWidget(heading, 0, 0, 1, 5);
   form->addWidget(new QLabel("Typeface"), 1, 0);
-  auto fonts = new QFontComboBox;
-  fonts->setAccessibleName("Typeface");
-  fonts->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-  fonts->setMinimumContentsLength(6);
-  fonts->setCurrentFont(edit.font());
-  form->addWidget(fonts, 1, 1, 1, 3);
+  auto fonts = new TypefaceSelect(edit.font());
+  form->addWidget(fonts, 1, 1, 1, 4);
   QMap<QString, QSpinBox *> controls;
   auto add = [&](QString name, QString key, int lo, int hi, int value) {
     int row = form->rowCount();
@@ -729,8 +756,13 @@ void Window::settings() {
     box->setAlignment(Qt::AlignCenter);
     box->setRange(lo, hi);
     box->setValue(value);
-    box->setSuffix(key == "opacity" ? " %" : " px");
+    auto unit = new QLabel(key == "opacity" ? "%" : "px");
+    unit->setObjectName("unit");
+    unit->setAlignment(Qt::AlignCenter);
+    unit->setFixedWidth(24);
+    box->setAccessibleDescription(unit->text());
     form->addWidget(box, row, 2);
+    form->addWidget(unit, row, 3);
     for (bool up : {false, true}) {
       auto step = new QPushButton(up ? "+" : "−");
       step->setAccessibleName((up ? "Increase " : "Decrease ") + name);
@@ -739,7 +771,7 @@ void Window::settings() {
       step->setFixedWidth(32);
       connect(step, &QPushButton::clicked, box,
               up ? &QSpinBox::stepUp : &QSpinBox::stepDown);
-      form->addWidget(step, row, up ? 3 : 1);
+      form->addWidget(step, row, up ? 4 : 1);
     }
     controls[key] = box;
   };
@@ -749,8 +781,9 @@ void Window::settings() {
   add("Side margins", "margin", 8, 220, margin);
   add("Opacity", "opacity", 30, 100, qRound(bg.alphaF() * 100));
   auto actions = new QHBoxLayout;
+  actions->setSpacing(12);
   actions->setContentsMargins(0, 10, 0, 0);
-  form->addLayout(actions, form->rowCount(), 0, 1, 4);
+  form->addLayout(actions, form->rowCount(), 0, 1, 5);
   auto reset = new QPushButton("Defaults");
   auto cancel = new QPushButton("Cancel");
   auto save = new QPushButton("Save");
@@ -766,7 +799,7 @@ void Window::settings() {
     theme();
   });
   connect(save, &QPushButton::clicked, this, [this, fonts, controls] {
-    state.setValue("overrides/font", fonts->currentFont().family());
+    state.setValue("overrides/font", fonts->currentText());
     for (auto it = controls.begin(); it != controls.end(); ++it)
       state.setValue("overrides/" + it.key(), it.key() == "opacity"
                                                   ? it.value()->value() / 100.

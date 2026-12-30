@@ -46,8 +46,13 @@ int main(int argc, char **argv) {
     type(Qt::Key_Escape);
     assert(edit->hasFocus() && !input->isVisible());
     type(Qt::Key_Comma, {}, Qt::ControlModifier);
-    assert(w.findChild<QFontComboBox *>()->isVisible());
+    auto fonts = w.findChild<QComboBox *>();
+    assert(fonts && fonts->isVisible() && !fonts->isEditable());
+    assert(fonts->count() == QFontDatabase::families().size());
     assert(w.findChildren<QSpinBox *>().size() == 5);
+    for (auto box : w.findChildren<QSpinBox *>())
+      assert(box->text() == QString::number(box->value()));
+    assert(w.findChildren<QLabel *>("unit").size() == 5);
     type(Qt::Key_Escape);
     assert(edit->hasFocus() && !input->isVisible());
     type(Qt::Key_O, {}, Qt::ControlModifier);
