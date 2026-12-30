@@ -115,6 +115,7 @@ void Window::theme() {
   fg = color("text", "#d9d5cb");
   accent = color("accent", "#c4a67c");
   muted = color("muted", "#99968f");
+  const QColor heading(config.value("colors/heading").toString());
   auto surface = color("surface", "#262625");
   auto hover = color("selection", "#41403b");
   bg.setAlphaF(qBound(.30, setting("opacity", .95).toDouble(), 1.0));
@@ -129,7 +130,7 @@ void Window::theme() {
   setFont(ui);
   setStyleSheet(QString(R"(
     QLineEdit#query, QListWidget#choices, QTextEdit#source {color:%1;background:transparent;border:none;selection-background-color:%2;selection-color:%1}
-    QLabel#title {color:%3;font-size:14px;font-weight:500}
+    QLabel#title {color:%7;font-size:14px;font-weight:500}
     QLabel#notice {color:%4;font-size:14px}
     QFrame#panel {background:%5;border:1px solid %2;border-radius:16px}
     QFileDialog, QFileDialog QWidget {background:%5;color:%1;selection-color:%1;selection-background-color:%2}
@@ -154,8 +155,9 @@ void Window::theme() {
     QListWidget#choices::item:selected {background:%2;color:%1}
   )")
                     .arg(fg.name(), hover.name(), muted.name(), accent.name(),
-                         surface.name(), bg.name()));
-  edit.markdown.theme(accent, muted, color("heading", accent.name()));
+                         surface.name(), bg.name(),
+                         heading.isValid() ? heading.name() : muted.name()));
+  edit.markdown.theme(accent, muted, heading);
   edit.markdown.spacing(qBound(0, setting("spacing", 8).toInt(), 48));
   keys = {{"open", "Ctrl+O"},          {"commands", "Ctrl+K"},
           {"settings", "Ctrl+,"},      {"save", "Ctrl+S"},
