@@ -61,6 +61,16 @@ int main(int argc, char **argv) {
     assert(edit->toPlainText().isEmpty() && !input->isVisible());
     type(Qt::Key_K, {}, Qt::ControlModifier);
     assert(input->hasFocus());
+    auto choices = w.findChild<QListWidget *>("choices");
+    auto top = input->mapTo(&w, QPoint());
+    auto first = choices->viewport()->mapTo(&w, QPoint());
+    for (auto term : {"undo", "undoh", "undohz", "undoh", "undo"}) {
+      input->setText(term);
+      QApplication::processEvents();
+      assert(input->mapTo(&w, QPoint()) == top);
+      if (choices->count())
+        assert(choices->viewport()->mapTo(&w, choices->visualItemRect(choices->item(0)).topLeft()) == first);
+    }
     type(Qt::Key_Escape);
     assert(edit->hasFocus() && !input->isVisible());
     type(Qt::Key_Comma, {}, Qt::ControlModifier);
@@ -348,6 +358,26 @@ int main(int argc, char **argv) {
       int top = input->mapTo(&w, QPoint()).y();
       assert(top > edit->geometry().bottom() && w.height() - top < 48);
     };
+    auto checkEmptyRegister = [&] {
+      for (bool select : {false, true}) {
+        if (select)
+          type(Qt::Key_V, "v");
+        auto cursor = edit->textCursor();
+        for (auto key : {"n", "N"}) {
+          type(Qt::Key_N, key, key[0] == 'N' ? Qt::ShiftModifier : Qt::NoModifier);
+          assert(edit->hasFocus() && !input->isVisible());
+          assert(edit->textCursor().position() == cursor.position());
+          assert(edit->textCursor().anchor() == cursor.anchor());
+        }
+        type(Qt::Key_Escape);
+      }
+    };
+    checkEmptyRegister();
+    type(Qt::Key_F, {}, Qt::ControlModifier);
+    checkPrompt();
+    type(0, "tide");
+    type(Qt::Key_Escape);
+    checkEmptyRegister();
     type(Qt::Key_Slash, "/");
     checkPrompt();
     type(0, "ti.e");

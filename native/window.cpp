@@ -88,6 +88,7 @@ Window::Window(QString initial) {
   popup.setSpacing(4);
   popup.addWidget(&input);
   popup.addWidget(&results);
+  results.setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
   results.setFocusPolicy(Qt::NoFocus);
   results.setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   results.setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -237,11 +238,14 @@ void Window::arrange() {
   int x = qMax(qMin(margin, width() / 6), (width() - widthLimit) / 2);
   layout.setContentsMargins(x, qMin(28, height() / 22), x, 6);
   int w = qMin(600, width() - 32), y = qMin(116, height() / 6);
-  int h = qMin(height() - y - 20, 68 + qMin(9, results.count()) * 39);
+  int h;
   if (preferences) {
     h = preferences->widget()->sizeHint().height() + 20;
     y = qBound(8, (height() - h) / 2, y);
     h = qMin(h, height() - y - 8);
+  } else {
+    int rows = qMin(9, results.count());
+    h = qMin(height() - y - 20, panel.sizeHint().height() + rows * results.sizeHintForRow(0));
   }
   panel.setGeometry((width() - w) / 2, y, w, h);
 }
@@ -584,7 +588,6 @@ void Window::filter() {
     append(items.at(matches[i].second));
   if (create)
     append({"Create “" + note + "”", "create:" + note + ".md", "Shift+Enter"});
-  results.setVisible(results.count() > 0);
   results.setCurrentRow(0);
   arrange();
 }
@@ -714,10 +717,8 @@ void Window::showMatch() {
 }
 
 void Window::find(bool reverse) {
-  if (query.isEmpty()) {
-    display("search");
+  if (query.isEmpty())
     return;
-  }
   const auto hits = modal.matches({wholeNote(edit.document())}, patternFor(query, false));
   if (hits.isEmpty()) {
     message("No matches");
