@@ -230,6 +230,48 @@ public:
             QSizeF(side, side)};
   }
 
+  int blankWidth() const {
+    return qMax(3, QFontMetrics(document()->defaultFont()).horizontalAdvance(u'i'));
+  }
+
+  void joinRows(QPainter *painter, const QTextBlock &block, int start, int end,
+                const QBrush &background) const {
+    const auto *text = block.layout();
+    for (int i = 0; i < text->lineCount(); ++i) {
+      const auto line = text->lineAt(i);
+      const bool wrap = i + 1 < text->lineCount();
+      const int boundary = wrap ? line.textStart() + line.textLength() : block.length();
+      if (end <= boundary)
+        break;
+      if (start >= boundary)
+        continue;
+      const auto *next = wrap ? text : block.next().layout();
+      if (!next || !next->lineCount())
+        continue;
+      const auto below = next->lineAt(wrap ? i + 1 : 0);
+      const auto top = text->position().y() + line.y() + line.height();
+      const auto bottom = next->position().y() + below.y();
+      if (bottom <= top || bottom - top > gap + 1)
+        continue;
+      const auto left = text->position().x() + line.cursorToX(qMax(start, line.textStart()));
+      const auto right = text->position().x() + line.cursorToX(line.textStart() + line.textLength())
+                         + (wrap ? 0 : blankWidth());
+      const auto x = next->position().x() + below.x();
+      const auto length = qMin(end - boundary, below.textLength());
+      const auto to = length ? next->position().x() + below.cursorToX(below.textStart() + length)
+                             : x + blankWidth();
+      const auto a = qMax(left, x), b = qMin(right, to);
+      if (a < b) {
+        painter->fillRect(QRectF(a, top, b - a, bottom - top), background);
+      } else {
+        const auto mid = (top + bottom) / 2;
+        painter->fillRect(QRectF(left, top, right - left, mid - top), background);
+        painter->fillRect(QRectF(x, mid, to - x, bottom - mid), background);
+        painter->fillRect(QRectF(b - 1, mid - 1, a - b + 2, 2), background);
+      }
+    }
+  }
+
   void draw(QPainter *painter, const PaintContext &context) override {
     painter->save();
     painter->setRenderHint(QPainter::SmoothPixmapTransform);
@@ -298,6 +340,8 @@ public:
         } else if (start == end && start == block.length() - 1 && !block.next().isValid()) {
           selections.append({start, 1, selection.format});
         } else if (end > 0 && start < block.length()) {
+          if (gap && start != end)
+            joinRows(painter, block, start, end, selection.format.background());
           selections.append({start, end - start, selection.format});
         }
       }
@@ -320,7 +364,7 @@ public:
         const auto line = text->lineForTextPosition(head.start);
         if (line.isValid()) {
           const auto pos = text->position() + QPointF(line.cursorToX(head.start), line.y());
-          const int width = bar ? 1 : qMax(3, QFontMetrics(document()->defaultFont()).horizontalAdvance(u'i'));
+          const int width = bar ? 1 : blankWidth();
           painter->fillRect(QRectF(pos, QSizeF(width, line.height())), head.format.background());
         }
       }
