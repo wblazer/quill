@@ -111,6 +111,7 @@ public:
 
   QString directory;
   QColor accent = QColor("#5689cc");
+  QColor headingColor = accent;
   QColor muted = QColor("#888888");
   int gap = 0;
   QSizeF size;
@@ -233,7 +234,7 @@ private:
       add(0, source.size(), subtle);
     } else {
       if (auto match = heading.match(source); match.hasMatch()) {
-        auto title = colored(accent);
+        auto title = colored(headingColor);
         title.setFontWeight(QFont::Bold);
         const qreal pt = QFontInfo(document()->defaultFont()).pointSizeF();
         constexpr qreal scale[] = {1.55, 1.32, 1.2, 1.12, 1.06, 1.0};
@@ -350,8 +351,9 @@ void Markdown::setFile(QString path) {
   layout->refresh();
 }
 
-void Markdown::theme(QColor accent, QColor muted) {
+void Markdown::theme(QColor accent, QColor muted, QColor heading) {
   layout->accent = accent;
+  layout->headingColor = heading.isValid() ? heading : accent;
   layout->muted = muted;
   layout->refresh();
 }

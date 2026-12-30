@@ -11,7 +11,7 @@ class Markdown : public QObject {
 public:
   explicit Markdown(QTextEdit *editor);
   void setFile(QString absoluteNotePath);
-  void theme(QColor accent, QColor muted);
+  void theme(QColor accent, QColor muted, QColor heading = {});
   void spacing(int extraPixels);
   void copy(bool whole);
   bool pasteImage(const QMimeData *data);

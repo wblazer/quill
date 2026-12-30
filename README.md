@@ -57,6 +57,7 @@ text=#d9d5cb
 muted=#99968f
 selection=#41403b
 accent=#c4a67c
+heading=#d9d5cb
 
 [keys]
 open=Ctrl+O

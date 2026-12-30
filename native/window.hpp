@@ -24,6 +24,7 @@ class Window : public QWidget {
   QLabel title, notice;
   QVBoxLayout layout{this};
   QFrame panel{this};
+  QScrollArea *preferences = nullptr;
   QVBoxLayout popup{&panel};
   QLineEdit input;
   QListWidget results;

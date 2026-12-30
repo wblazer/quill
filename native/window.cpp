@@ -132,14 +132,30 @@ void Window::theme() {
     QLabel#title {color:%3;font-size:14px;font-weight:500}
     QLabel#notice {color:%4;font-size:14px}
     QFrame#panel {background:%5;border:1px solid %2;border-radius:16px}
+    QFileDialog, QFileDialog QWidget {background:%5;color:%1;selection-color:%1;selection-background-color:%2}
+    QFileDialog QAbstractItemView, QFileDialog QLineEdit {background:%6;color:%1}
+    QFileDialog QPushButton {padding:6px 12px;border-radius:6px;background:%2}
+    QFileDialog QPushButton:focus {border:1px solid %3}
+    #panel QScrollArea {background:transparent}
+    #panel QLabel {color:%1}
+    #panel QLabel#heading {font-size:18px;font-weight:500;padding-bottom:10px}
+    #panel QComboBox, #panel QPushButton {background:%6;color:%1;border:1px solid transparent;border-radius:8px;min-height:32px;padding:0 10px}
+    #panel QSpinBox {background:%6;color:%1;border-radius:8px;min-height:34px;selection-background-color:%2;selection-color:%1}
+    #panel QSpinBox::up-button, #panel QSpinBox::down-button {width:0;height:0;border:none}
+    #panel QSpinBox:focus {background:%2}
+    #panel QComboBox::drop-down {border:none;width:24px}
+    #panel QPushButton {background:transparent;color:%3}
+    #panel QPushButton#save, #panel QPushButton:hover {background:%2;color:%1}
+    #panel QPushButton:focus, #panel QComboBox:focus {background:%2;border-color:%3;color:%1}
+    #panel QComboBox QAbstractItemView {background:%5;color:%1;selection-background-color:%2;selection-color:%1}
     QLineEdit#query {padding:10px 12px;font-size:18px}
     QListWidget#choices {outline:none}
     QListWidget#choices::item {padding:9px 12px;border-radius:8px}
     QListWidget#choices::item:selected {background:%2;color:%1}
   )")
                     .arg(fg.name(), hover.name(), muted.name(), accent.name(),
-                         surface.name()));
-  edit.markdown.theme(accent, muted);
+                         surface.name(), bg.name()));
+  edit.markdown.theme(accent, muted, color("heading", accent.name()));
   edit.markdown.spacing(qBound(0, setting("spacing", 8).toInt(), 48));
   keys = {{"open", "Ctrl+O"},          {"commands", "Ctrl+K"},
           {"settings", "Ctrl+,"},      {"save", "Ctrl+S"},
@@ -160,12 +176,22 @@ void Window::arrange() {
   layout.setContentsMargins(x, qMin(28, height() / 22), x, 6);
   int w = qMin(600, width() - 32), y = qMin(116, height() / 6);
   int h = qMin(height() - y - 20, 68 + qMin(9, results.count()) * 39);
+  if (preferences) {
+    h = preferences->widget()->sizeHint().height() + 20;
+    y = qBound(8, (height() - h) / 2, y);
+    h = qMin(h, height() - y - 8);
+  }
   panel.setGeometry((width() - w) / 2, y, w, h);
 }
 void Window::paintEvent(QPaintEvent *) {
   QPainter p(this);
   p.setCompositionMode(QPainter::CompositionMode_Source);
   p.fillRect(rect(), bg);
+  if (store.path.isEmpty() && !panel.isVisible()) {
+    p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    p.setPen(muted);
+    p.drawText(rect(), Qt::AlignCenter, keys.value("open"));
+  }
 }
 void Window::resizeEvent(QResizeEvent *) { arrange(); }
 void Window::message(QString s, bool sticky) {
@@ -269,8 +295,6 @@ void Window::load(int pos) {
   remember();
   loading = false;
   dismiss();
-  if (store.path.isEmpty())
-    display("open");
 }
 void Window::open(QString name, bool create) {
   if (!flush())
@@ -326,7 +350,16 @@ void Window::duplicate(QString name) {
 void Window::dismiss() {
   page.clear();
   panel.hide();
+  if (preferences) {
+    preferences->hide();
+    preferences->deleteLater();
+    preferences = nullptr;
+    input.show();
+    results.show();
+    edit.setEnabled(true);
+  }
   edit.setFocus();
+  update();
 }
 void Window::display(QString type) {
   page = type;
@@ -537,12 +570,11 @@ void Window::action(QString id) {
   if (id == "folder") {
     if (!flush())
       return;
-    auto dir =
-        QFileDialog::getExistingDirectory(this, "Choose folder", store.folder);
+    auto dir = QFileDialog::getExistingDirectory(
+        this, "Choose folder", store.folder,
+        QFileDialog::ShowDirsOnly | QFileDialog::DontUseNativeDialog);
     if (!dir.isEmpty())
       directory(dir);
-    else if (store.path.isEmpty())
-      display("open");
     return;
   }
   if (id == "settings") {
@@ -565,10 +597,8 @@ void Window::action(QString id) {
     display(id);
     return;
   }
-  if (store.path.isEmpty()) {
-    display("open");
+  if (store.path.isEmpty())
     return;
-  }
   if (id.startsWith("jump:")) {
     jump(id.mid(5).toInt());
     return;
@@ -636,8 +666,6 @@ bool Window::eventFilter(QObject *object, QEvent *event) {
     }
     if (key == Qt::Key_Escape) {
       dismiss();
-      if (store.path.isEmpty())
-        message("Ctrl+O   Find or create a note", true);
       return true;
     }
     if (key == Qt::Key_Up || key == Qt::Key_Down || key == Qt::Key_Tab) {
@@ -650,10 +678,8 @@ bool Window::eventFilter(QObject *object, QEvent *event) {
     }
     return false;
   }
-  if (store.path.isEmpty()) {
-    display("open");
+  if (store.path.isEmpty())
     return true;
-  }
   if (modal.mode() != "INSERT" || key == Qt::Key_Left || key == Qt::Key_Right ||
       key == Qt::Key_Up || key == Qt::Key_Down)
     history.boundary();
@@ -664,36 +690,55 @@ bool Window::eventFilter(QObject *object, QEvent *event) {
 }
 
 void Window::settings() {
-  QDialog dialog(this);
-  dialog.setWindowFlag(Qt::FramelessWindowHint);
-  dialog.setMinimumWidth(420);
-  dialog.setWindowTitle("Writing settings");
-  dialog.setStyleSheet(QString(R"(
-    QDialog {background:%1;border:1px solid %2}
-    QLabel {color:%3}
-    QComboBox,QSpinBox,QPushButton,QAbstractItemView {background:%2;color:%3;border:none;border-radius:6px;padding:7px 10px;selection-color:%1;selection-background-color:%4}
-    QPushButton:default {background:%4;color:%1}
-    QPushButton:hover,QSpinBox:focus,QComboBox:focus {background:%5;color:%3}
-    QLabel#heading {font-size:20px;font-weight:600;padding-bottom:6px}
-  )")
-                           .arg(bg.name(), bg.lighter(160).name(), fg.name(),
-                                accent.name(), muted.darker(210).name()));
-  QFormLayout form(&dialog);
-  form.setContentsMargins(24, 20, 24, 20);
-  form.setSpacing(14);
-  QLabel heading("Writing settings");
-  heading.setObjectName("heading");
-  form.addRow(&heading);
-  QFontComboBox fonts;
-  fonts.setCurrentFont(edit.font());
-  form.addRow("Typeface", &fonts);
+  page = "settings";
+  input.hide();
+  results.hide();
+  edit.setEnabled(false);
+  preferences = new QScrollArea;
+  preferences->setWidgetResizable(true);
+  preferences->setFrameShape(QFrame::NoFrame);
+  popup.addWidget(preferences);
+  auto body = new QWidget;
+  preferences->setWidget(body);
+  preferences->viewport()->setAutoFillBackground(false);
+  body->setAutoFillBackground(false);
+  auto form = new QGridLayout(body);
+  form->setContentsMargins(12, 10, 12, 8);
+  form->setHorizontalSpacing(6);
+  form->setVerticalSpacing(10);
+  form->setColumnStretch(0, 1);
+  auto heading = new QLabel("Writing settings");
+  heading->setObjectName("heading");
+  form->addWidget(heading, 0, 0, 1, 4);
+  form->addWidget(new QLabel("Typeface"), 1, 0);
+  auto fonts = new QFontComboBox;
+  fonts->setAccessibleName("Typeface");
+  fonts->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  fonts->setMinimumContentsLength(6);
+  fonts->setCurrentFont(edit.font());
+  form->addWidget(fonts, 1, 1, 1, 3);
   QMap<QString, QSpinBox *> controls;
   auto add = [&](QString name, QString key, int lo, int hi, int value) {
+    int row = form->rowCount();
+    form->addWidget(new QLabel(name), row, 0);
     auto box = new QSpinBox;
+    box->setFrame(false);
+    box->setAccessibleName(name);
+    box->setAlignment(Qt::AlignCenter);
     box->setRange(lo, hi);
     box->setValue(value);
     box->setSuffix(key == "opacity" ? " %" : " px");
-    form.addRow(name, box);
+    form->addWidget(box, row, 2);
+    for (bool up : {false, true}) {
+      auto step = new QPushButton(up ? "+" : "−");
+      step->setAccessibleName((up ? "Increase " : "Decrease ") + name);
+      step->setFocusPolicy(Qt::ClickFocus);
+      step->setAutoRepeat(true);
+      step->setFixedWidth(32);
+      connect(step, &QPushButton::clicked, box,
+              up ? &QSpinBox::stepUp : &QSpinBox::stepDown);
+      form->addWidget(step, row, up ? 3 : 1);
+    }
     controls[key] = box;
   };
   add("Text size", "size", 10, 72, edit.font().pixelSize());
@@ -701,28 +746,37 @@ void Window::settings() {
   add("Column width", "width", 300, 2000, widthLimit);
   add("Side margins", "margin", 8, 220, margin);
   add("Opacity", "opacity", 30, 100, qRound(bg.alphaF() * 100));
-  QDialogButtonBox buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel |
-                           QDialogButtonBox::RestoreDefaults);
-  for (auto button : buttons.buttons())
-    button->setIcon({});
-  buttons.button(QDialogButtonBox::Save)->setDefault(true);
-  form.addRow(&buttons);
-  connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-  connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-  connect(buttons.button(QDialogButtonBox::RestoreDefaults),
-          &QPushButton::clicked, &dialog, [&] { dialog.done(2); });
-  int answer = dialog.exec();
-  if (answer == 2)
+  auto actions = new QHBoxLayout;
+  actions->setContentsMargins(0, 10, 0, 0);
+  form->addLayout(actions, form->rowCount(), 0, 1, 4);
+  auto reset = new QPushButton("Defaults");
+  auto cancel = new QPushButton("Cancel");
+  auto save = new QPushButton("Save");
+  save->setObjectName("save");
+  actions->addWidget(reset);
+  actions->addStretch();
+  actions->addWidget(cancel);
+  actions->addWidget(save);
+  connect(cancel, &QPushButton::clicked, this, &Window::dismiss);
+  connect(reset, &QPushButton::clicked, this, [this] {
     state.remove("overrides");
-  if (answer == 1) {
-    state.setValue("overrides/font", fonts.currentFont().family());
+    dismiss();
+    theme();
+  });
+  connect(save, &QPushButton::clicked, this, [this, fonts, controls] {
+    state.setValue("overrides/font", fonts->currentFont().family());
     for (auto it = controls.begin(); it != controls.end(); ++it)
       state.setValue("overrides/" + it.key(), it.key() == "opacity"
                                                   ? it.value()->value() / 100.
                                                   : it.value()->value());
-  }
-  if (answer) {
     state.sync();
+    dismiss();
     theme();
-  }
+  });
+  new QShortcut(QKeySequence::Cancel, preferences, [this] { dismiss(); });
+  new QShortcut(QKeySequence::Save, preferences, [save] { save->click(); });
+  panel.raise();
+  panel.show();
+  arrange();
+  fonts->setFocus();
 }
