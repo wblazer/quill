@@ -113,6 +113,7 @@ Window::Window(QString initial) {
           });
   edit.markdown.error = [this](QString s) { message(s); };
   modal.action = [this](QString s) { action(s); };
+  modal.selectionChanged = [this] { edit.markdown.selectionChanged(); };
   theme();
   if (initial.isEmpty()) {
     QString folder = state.value("folder").toString();

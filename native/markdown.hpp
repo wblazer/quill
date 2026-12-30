@@ -13,6 +13,7 @@ public:
   void setFile(QString absoluteNotePath);
   void theme(QColor accent, QColor muted, QColor heading = {});
   void spacing(int extraPixels);
+  void selectionChanged();
   void copy(bool whole);
   bool pasteImage(const QMimeData *data);
   std::function<void(QString)> error;

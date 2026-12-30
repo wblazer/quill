@@ -157,6 +157,8 @@ struct Modal::Engine {
     if (actual.position() != ranges[primary].position() ||
         actual.anchor() != ranges[primary].anchor())
       edit->setTextCursor(ranges[primary]);
+    if (owner->selectionChanged)
+      owner->selectionChanged();
   }
 
   int kind(int p, bool big) const {

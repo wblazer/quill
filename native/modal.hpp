@@ -17,6 +17,7 @@ public:
   QString mode() const;
   void regex(QString pattern, bool split);
   std::function<void(QString)> action;
+  std::function<void()> selectionChanged;
 
 private:
   struct Engine;

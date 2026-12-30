@@ -2,6 +2,8 @@
 
 A keyboard-first Markdown editor for Linux on Wayland. A file title and a column of text, with no tabs, sidebar, vault database or account.
 
+Headings, lists, quotes, emphasis, links and code render in place. Move onto a heading or list line, into an inline span or anywhere inside a fenced block to reveal its Markdown. Selections reveal the syntax they touch. The file stays plain Markdown.
+
 ```sh
 nix run github:wblazer/quill
 nix run github:wblazer/quill -- ~/notes

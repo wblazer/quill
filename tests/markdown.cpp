@@ -126,5 +126,47 @@ int main(int argc, char **argv) {
   assert(!penultimate.layout()->formats().isEmpty());
   edit.undo();
   assert(penultimate.layout()->formats().isEmpty());
+  const QString live = "### Harbor\n- **bold** and `code` [chart](https://example.org)\n"
+                       "```cpp\nint depth = 8;\n```\nEnd";
+  edit.setPlainText(live);
+  edit.moveCursor(QTextCursor::End);
+  app.processEvents();
+  const auto heading = doc->firstBlock();
+  const auto list = heading.next();
+  const auto opening = list.next();
+  const auto closing = opening.next().next();
+  auto x = [](QTextBlock block, int pos) {
+    return block.layout()->lineAt(0).cursorToX(pos);
+  };
+  auto move = [&](int anchor, int position) {
+    QTextCursor c(doc);
+    c.setPosition(anchor);
+    c.setPosition(position, QTextCursor::KeepAnchor);
+    edit.setTextCursor(c);
+    app.processEvents();
+    assert(edit.toPlainText() == live);
+    assert(!doc->isModified() && !doc->isUndoAvailable());
+  };
+  assert(x(heading, 4) < 1);
+  const int tick = list.text().indexOf('`');
+  const auto folded = layout->blockBoundingRect(opening).height();
+  assert(x(list, tick + 1) - x(list, tick) < 1);
+  move(3, 3);
+  assert(x(heading, 4) > 10);
+  const int inside = live.indexOf("code");
+  move(inside, inside);
+  assert(x(heading, 4) < 1);
+  assert(x(list, tick + 1) - x(list, tick) > 1);
+  assert(x(list, 4) - x(list, 2) < 1);
+  assert(edit.cursorForPosition(edit.cursorRect().center()).position() == inside);
+  move(inside, live.indexOf("bold"));
+  assert(x(list, 4) - x(list, 2) > 1);
+  const int code = live.indexOf("depth");
+  move(code, code);
+  assert(layout->blockBoundingRect(opening).height() > folded);
+  assert(layout->blockBoundingRect(closing).height() > folded);
+  move(0, 0);
+  assert(layout->blockBoundingRect(opening).height() == folded);
+  assert(layout->blockBoundingRect(closing).height() == folded);
   return 0;
 }
