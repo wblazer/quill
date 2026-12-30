@@ -1,0 +1,728 @@
+#include "window.hpp"
+#include <QtConcurrent/QtConcurrentRun>
+
+extern "C" size_t outline(const char *, size_t, void *,
+                          void (*)(void *, size_t, const char *, size_t));
+
+void Editor::insertFromMimeData(const QMimeData *d) {
+  if (!markdown.pasteImage(d) && d->hasText())
+    insertPlainText(d->text());
+}
+bool Editor::canInsertFromMimeData(const QMimeData *d) const {
+  return d->hasText() || d->hasImage();
+}
+
+Window::Window(QString initial) {
+  setAttribute(Qt::WA_TranslucentBackground);
+  setWindowFlag(Qt::FramelessWindowHint);
+  setMinimumSize(320, 250);
+  resize(980, 760);
+  title.setAlignment(Qt::AlignCenter);
+  title.setTextFormat(Qt::PlainText);
+  title.setObjectName("title");
+  title.setFixedHeight(32);
+  notice.setAlignment(Qt::AlignCenter);
+  notice.setTextFormat(Qt::PlainText);
+  notice.setFixedHeight(32);
+  notice.setObjectName("notice");
+  edit.setFrameShape(QFrame::NoFrame);
+  edit.setObjectName("source");
+  input.setObjectName("query");
+  results.setObjectName("choices");
+  edit.setAcceptRichText(false);
+  edit.setUndoRedoEnabled(false);
+  edit.setAutoFillBackground(false);
+  edit.viewport()->setAutoFillBackground(false);
+  edit.setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  edit.document()->setDocumentMargin(0);
+  edit.setAccessibleName("Markdown");
+  layout.setSpacing(16);
+  layout.addWidget(&title);
+  layout.addWidget(&edit, 1);
+  layout.addWidget(&notice);
+  panel.setObjectName("panel");
+  popup.setContentsMargins(10, 8, 10, 10);
+  popup.setSpacing(4);
+  popup.addWidget(&input);
+  popup.addWidget(&results);
+  results.setFocusPolicy(Qt::NoFocus);
+  results.setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  results.setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  results.setUniformItemSizes(true);
+  results.setTextElideMode(Qt::ElideMiddle);
+  panel.hide();
+  input.installEventFilter(this);
+  edit.installEventFilter(this);
+  connect(&input, &QLineEdit::textChanged, this, [this] { filter(); });
+  connect(&input, &QLineEdit::returnPressed, this, [this] { choose(); });
+  connect(&results, &QListWidget::itemClicked, this, [this] { choose(); });
+  fade.setSingleShot(true);
+  connect(&fade, &QTimer::timeout, &notice, &QLabel::clear);
+  autosave.setSingleShot(true);
+  connect(&autosave, &QTimer::timeout, this, [this] { flush(); });
+  debounce.setSingleShot(true);
+  connect(&debounce, &QTimer::timeout, this, [this] { checkFile(); });
+  connect(&watcher, &QFileSystemWatcher::fileChanged, this,
+          [this] { debounce.start(140); });
+  connect(&watcher, &QFileSystemWatcher::directoryChanged, this,
+          [this] { debounce.start(140); });
+  connect(qApp, &QApplication::applicationStateChanged, this,
+          [this](Qt::ApplicationState s) {
+            if (s == Qt::ApplicationActive)
+              checkFile();
+            else
+              flush();
+          });
+  connect(edit.document(), &QTextDocument::contentsChange, this,
+          [this](int at, int removed, int added) {
+            if (!loading && history.record(at, removed, added)) {
+              dirty = true;
+              showTitle();
+              autosave.start(450);
+            }
+          });
+  edit.markdown.error = [this](QString s) { message(s); };
+  modal.action = [this](QString s) { action(s); };
+  theme();
+  if (initial.isEmpty()) {
+    QString folder = state.value("folder").toString();
+    if (folder.isEmpty()) {
+      folder = QDir::home().filePath("Notes");
+      QDir().mkpath(folder);
+    }
+    directory(folder, state.value("file").toString());
+  } else {
+    QFileInfo f(initial);
+    if (f.isDir())
+      directory(f.absoluteFilePath());
+    else
+      directory(f.absolutePath(), f.fileName());
+  }
+}
+
+QVariant Window::setting(QString key, QVariant fallback) const {
+  return state.value("overrides/" + key,
+                     config.value("editor/" + key, fallback));
+}
+
+void Window::theme() {
+  config.sync();
+  auto color = [&](QString k, QString fallback) {
+    QColor c(config.value("colors/" + k, fallback).toString());
+    return c.isValid() ? c : QColor(fallback);
+  };
+  bg = color("background", "#181818");
+  fg = color("text", "#d9d5cb");
+  accent = color("accent", "#c4a67c");
+  muted = color("muted", "#99968f");
+  auto surface = color("surface", "#262625");
+  auto hover = color("selection", "#41403b");
+  bg.setAlphaF(qBound(.30, setting("opacity", .95).toDouble(), 1.0));
+  widthLimit = qBound(300, setting("width", 720).toInt(), 2000);
+  margin = qBound(8, setting("margin", 42).toInt(), 220);
+  auto f = QFont(setting("font", "Sans Serif").toString());
+  f.setPixelSize(qBound(10, setting("size", 20).toInt(), 72));
+  edit.setFont(f);
+  edit.setTabStopDistance(QFontMetricsF(f).horizontalAdvance(' ') * 4);
+  QFont ui(config.value("editor/uiFont", "Sans Serif").toString());
+  ui.setPixelSize(15);
+  setFont(ui);
+  setStyleSheet(QString(R"(
+    QLineEdit#query, QListWidget#choices, QTextEdit#source {color:%1;background:transparent;border:none;selection-background-color:%2;selection-color:%1}
+    QLabel#title {color:%3;font-size:14px;font-weight:500}
+    QLabel#notice {color:%4;font-size:14px}
+    QFrame#panel {background:%5;border:1px solid %2;border-radius:16px}
+    QLineEdit#query {padding:10px 12px;font-size:18px}
+    QListWidget#choices {outline:none}
+    QListWidget#choices::item {padding:9px 12px;border-radius:8px}
+    QListWidget#choices::item:selected {background:%2;color:%1}
+  )")
+                    .arg(fg.name(), hover.name(), muted.name(), accent.name(),
+                         surface.name()));
+  edit.markdown.theme(accent, muted);
+  edit.markdown.spacing(qBound(0, setting("spacing", 8).toInt(), 48));
+  keys = {{"open", "Ctrl+O"},          {"commands", "Ctrl+K"},
+          {"settings", "Ctrl+,"},      {"save", "Ctrl+S"},
+          {"copyAll", "Ctrl+Shift+C"}, {"copy", "Ctrl+C"},
+          {"paste", "Ctrl+V"},         {"search", "Ctrl+F"},
+          {"undo", "Ctrl+Z"},          {"redo", "Ctrl+Shift+Z"},
+          {"outline", "Ctrl+Shift+O"}, {"close", "Ctrl+Q"}};
+  config.beginGroup("keys");
+  for (auto &id : config.childKeys())
+    keys[id] = config.value(id).toString();
+  config.endGroup();
+  arrange();
+  update();
+}
+
+void Window::arrange() {
+  int x = qMax(qMin(margin, width() / 6), (width() - widthLimit) / 2);
+  layout.setContentsMargins(x, qMin(28, height() / 22), x, 6);
+  int w = qMin(600, width() - 32), y = qMin(116, height() / 6);
+  int h = qMin(height() - y - 20, 68 + qMin(9, results.count()) * 39);
+  panel.setGeometry((width() - w) / 2, y, w, h);
+}
+void Window::paintEvent(QPaintEvent *) {
+  QPainter p(this);
+  p.setCompositionMode(QPainter::CompositionMode_Source);
+  p.fillRect(rect(), bg);
+}
+void Window::resizeEvent(QResizeEvent *) { arrange(); }
+void Window::message(QString s, bool sticky) {
+  fade.stop();
+  notice.setText(s);
+  notice.setToolTip(s);
+  if (!sticky)
+    fade.start(3200);
+}
+void Window::showTitle() {
+  auto name = QFileInfo(store.path).completeBaseName();
+  title.setText(name + (dirty ? "  ·" : ""));
+  title.setToolTip(store.path);
+  setWindowTitle(name.isEmpty() ? "Quill" : name + " — Quill");
+}
+void Window::track() {
+  if (!store.path.isEmpty() && !watcher.files().contains(store.path))
+    watcher.addPath(store.path);
+}
+void Window::checkFile() {
+  if (store.path.isEmpty() || loading)
+    return;
+  if (store.changed()) {
+    if (dirty) {
+      flush();
+      return;
+    }
+    int at = edit.textCursor().position();
+    if (store.open(QDir(store.folder).relativeFilePath(store.path))) {
+      load(at);
+      message("Reloaded from disk");
+    } else
+      message("File unavailable · Save a copy with Ctrl+K", true);
+  }
+  track();
+}
+void Window::remember() {
+  state.setValue("folder", store.folder);
+  state.setValue("file", store.path.isEmpty()
+                             ? QString()
+                             : QDir(store.folder).relativeFilePath(store.path));
+  state.setValue("position", edit.textCursor().position());
+  state.sync();
+}
+bool Window::flush() {
+  autosave.stop();
+  if (!dirty)
+    return true;
+  if (history.text != store.text() && !store.save(history.text)) {
+    failed = true;
+    message(store.error + "  ·  Ctrl+K → Save a copy", true);
+    return false;
+  }
+  if (failed)
+    notice.clear();
+  failed = dirty = false;
+  showTitle();
+  track();
+  remember();
+  return true;
+}
+void Window::closeEvent(QCloseEvent *e) {
+  if (!flush()) {
+    e->ignore();
+    return;
+  }
+  if (!store.folder.isEmpty())
+    remember();
+  e->accept();
+}
+void Window::load(int pos) {
+  loading = true;
+  if (!currentPath.isEmpty() && currentPath != store.path && !dirty) {
+    history.boundary();
+    buffers.insert(currentPath, new History(history), history.cost());
+  }
+  currentPath = store.path;
+  autosave.stop();
+  dirty = failed = false;
+  notice.clear();
+  if (!watcher.files().isEmpty())
+    watcher.removePaths(watcher.files());
+  if (!watcher.directories().isEmpty())
+    watcher.removePaths(watcher.directories());
+  if (!store.path.isEmpty())
+    watcher.addPath(QFileInfo(store.path).absolutePath());
+  track();
+  edit.setReadOnly(store.path.isEmpty());
+  edit.markdown.setFile(store.path);
+  edit.setPlainText(store.text());
+  std::unique_ptr<History> cached(buffers.take(currentPath));
+  if (cached && cached->text == store.text()) {
+    history = std::move(*cached);
+    pos = history.position();
+  } else
+    history.reset();
+  jump(pos);
+  modal.reset();
+  history.boundary();
+  showTitle();
+  remember();
+  loading = false;
+  dismiss();
+  if (store.path.isEmpty())
+    display("open");
+}
+void Window::open(QString name, bool create) {
+  if (!flush())
+    return;
+  if (!create && QDir(store.folder).filePath(name) == store.path) {
+    checkFile();
+    return;
+  }
+  if (!(create ? store.create(name) : store.open(name))) {
+    message(store.error);
+    return;
+  }
+  load();
+  if (create) {
+    QKeyEvent insert(QEvent::KeyPress, Qt::Key_I, Qt::NoModifier, "i");
+    modal.key(&insert);
+  }
+}
+void Window::directory(QString path, QString name) {
+  if (!flush())
+    return;
+  if (!store.setFolder(path)) {
+    if (store.folder.isEmpty()) {
+      edit.setReadOnly(true);
+      display("commands");
+    }
+    message(store.error, true);
+    return;
+  }
+  if (!name.isEmpty() && store.open(name)) {
+    load(path == state.value("folder") && name == state.value("file")
+             ? state.value("position").toInt()
+             : 0);
+  } else {
+    auto error = store.error;
+    load();
+    if (!error.isEmpty())
+      message(error);
+  }
+}
+void Window::duplicate(QString name) {
+  Store next;
+  if (!next.setFolder(store.folder) || !next.create(name) ||
+      !next.save(history.text)) {
+    message(next.error, true);
+    return;
+  }
+  store = next;
+  load(edit.textCursor().position());
+  message("Copy saved");
+}
+
+void Window::dismiss() {
+  page.clear();
+  panel.hide();
+  edit.setFocus();
+}
+void Window::display(QString type) {
+  page = type;
+  items.clear();
+  input.clear();
+  QString prompt;
+  if (type == "open") {
+    prompt = "Find or create a note";
+    items.append({"Choose folder…", "folder", QDir(store.folder).dirName()});
+    auto task = new QFutureWatcher<QStringList>(this);
+    connect(task, &QFutureWatcherBase::finished, this,
+            [this, task, dir = store.folder] {
+              task->deleteLater();
+              if (page != "open" || dir != store.folder)
+                return;
+              items.resize(1);
+              for (auto &name : task->result())
+                items.append({name.chopped(3), "file:" + name, {}});
+              filter();
+            });
+    if (!store.folder.isEmpty())
+      task->setFuture(QtConcurrent::run(Store::list, store.folder));
+    else
+      task->deleteLater();
+  } else if (type == "commands" || type == "commandLine") {
+    prompt = type == "commands" ? "Run a command" : ":";
+    auto add = [&](QString label, QString id) {
+      items.append({label, id, keys.value(id)});
+    };
+    add("Find or create note", "open");
+    add("Choose folder…", "folder");
+    add("Copy note for Google Docs", "copyAll");
+    add("Writing settings", "settings");
+    add("Go to heading", "outline");
+    add("Find in note", "search");
+    add("Next match", "next");
+    add("Previous match", "previous");
+    add("Save a copy…", "duplicate");
+    add("Save note", "save");
+    add("Undo history", "history");
+    add("Undo", "undo");
+    add("Redo", "redo");
+    add("Earlier change", "earlier");
+    add("Later change", "later");
+    add("Copy selection", "copy");
+    add("Paste text or image", "paste");
+    add("Select matches", "selectRegex");
+    add("Split selection", "splitRegex");
+    add("Reload settings", "reload");
+    add("Close window", "close");
+  } else if (type == "outline") {
+    auto data = history.text.toUtf8();
+    auto count = outline(
+        data.constData(), data.size(), this,
+        [](void *context, size_t at, const char *s, size_t len) {
+          auto w = static_cast<Window *>(context);
+          w->items.append(
+              {QString::fromUtf8(s, len), "jump:" + QString::number(at), {}});
+        });
+    prompt = QString("Headings   ·   %1 words").arg(count);
+  } else if (type == "history") {
+    auto labels = history.labels();
+    for (int i = labels.size() - 1; i >= 0; --i)
+      items.append({labels[i], "change:" + QString::number(i), {}});
+    prompt = "Undo history";
+  } else if (type == "search")
+    prompt = "Find  ·  regular expression";
+  else if (type == "duplicate")
+    prompt = "Name the copy";
+  else
+    prompt = type == "selectRegex" ? "Select matches" : "Split on matches";
+  input.setPlaceholderText(prompt);
+  input.setAccessibleName(prompt);
+  filter();
+  panel.raise();
+  panel.show();
+  input.setFocus();
+}
+
+static int score(QStringView name, QStringView term) {
+  if (term.isEmpty())
+    return 0;
+  auto i = name.indexOf(term, 0, Qt::CaseInsensitive);
+  if (i >= 0)
+    return i + name.size() - term.size();
+  int pos = 0;
+  for (auto ch : term) {
+    pos = name.indexOf(ch, pos, Qt::CaseInsensitive);
+    if (pos < 0)
+      return -1;
+    ++pos;
+  }
+  return 10000 + pos;
+}
+void Window::filter() {
+  auto term = input.text().trimmed();
+  results.clear();
+  QVector<QPair<int, int>> matches;
+  bool exact = false;
+  auto note =
+      term.endsWith(".md", Qt::CaseInsensitive) ? term.chopped(3) : term;
+  for (int i = 0; i < items.size(); ++i) {
+    auto &row = items.at(i);
+    if (page == "open" && row.id.startsWith("file:") &&
+        !row.label.compare(note, Qt::CaseInsensitive))
+      exact = true;
+    int rank = score(row.label, page == "open" ? note : term);
+    if (rank >= 0)
+      matches.append({row.id == "folder" && page == "open" ? 100000 : rank, i});
+  }
+  std::partial_sort(matches.begin(), matches.begin() + qMin(80, matches.size()),
+                    matches.end());
+  auto append = [&](Row row) {
+    auto item = new QListWidgetItem(row.label, &results);
+    item->setData(Qt::UserRole, row.id);
+    if (!row.hint.isEmpty()) {
+      auto hint = new QLabel(row.hint);
+      hint->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+      hint->setStyleSheet("color:" + muted.name() +
+                          ";padding-right:14px;font-size:13px;");
+      hint->setAttribute(Qt::WA_TransparentForMouseEvents);
+      results.setItemWidget(item, hint);
+    }
+  };
+  bool create =
+      page == "open" && !term.isEmpty() && !exact && !store.folder.isEmpty();
+  for (int i = 0; i < qMin(80, matches.size()); ++i)
+    append(items.at(matches[i].second));
+  if (create)
+    append({"Create “" + note + "”", "create:" + note + ".md", "Shift+Enter"});
+  results.setVisible(results.count() > 0);
+  results.setCurrentRow(0);
+  arrange();
+}
+void Window::choose() {
+  auto type = page;
+  auto value = input.text();
+  auto id = results.currentItem()
+                ? results.currentItem()->data(Qt::UserRole).toString()
+                : QString();
+  if (type == "commandLine") {
+    static const QMap<QString, QString> aliases = {
+        {"w", "save"},          {"q", "close"},     {"wq", "close"},
+        {"earlier", "earlier"}, {"later", "later"}, {"undo", "undo"},
+        {"redo", "redo"},       {"open", "open"}};
+    id = aliases.value(value, id);
+  }
+  if (type == "search") {
+    if (!value.isEmpty())
+      query = value;
+    dismiss();
+    find(false);
+    return;
+  }
+  if (type == "selectRegex" || type == "splitRegex") {
+    dismiss();
+    modal.regex(value, type == "splitRegex");
+    return;
+  }
+  if (type == "duplicate" && !value.trimmed().isEmpty()) {
+    dismiss();
+    value = value.trimmed();
+    duplicate(value.endsWith(".md", Qt::CaseInsensitive) ? value
+                                                         : value + ".md");
+    return;
+  }
+  if (id.isEmpty())
+    return;
+  dismiss();
+  action(id);
+}
+void Window::jump(int at) {
+  auto c = edit.textCursor();
+  c.setPosition(qBound(0, at, edit.document()->characterCount() - 1));
+  edit.setTextCursor(c);
+  edit.ensureCursorVisible();
+  modal.refresh();
+}
+void Window::find(bool reverse) {
+  if (query.isEmpty()) {
+    display("search");
+    return;
+  }
+  QRegularExpression re(query, query == query.toLower()
+                                   ? QRegularExpression::CaseInsensitiveOption
+                                   : QRegularExpression::NoPatternOption);
+  if (!re.isValid()) {
+    message(re.errorString());
+    return;
+  }
+  auto dir = reverse ? QTextDocument::FindBackward : QTextDocument::FindFlags();
+  auto c = edit.document()->find(re, edit.textCursor(), dir);
+  if (c.isNull())
+    c = edit.document()->find(
+        re, reverse ? edit.document()->characterCount() - 1 : 0, dir);
+  if (c.isNull()) {
+    message("No match");
+    return;
+  }
+  edit.setTextCursor(c);
+  modal.refresh();
+}
+void Window::action(QString id) {
+  if (id == "close") {
+    close();
+    return;
+  }
+  if (id == "folder") {
+    if (!flush())
+      return;
+    auto dir =
+        QFileDialog::getExistingDirectory(this, "Choose folder", store.folder);
+    if (!dir.isEmpty())
+      directory(dir);
+    else if (store.path.isEmpty())
+      display("open");
+    return;
+  }
+  if (id == "settings") {
+    settings();
+    return;
+  }
+  if (id == "reload") {
+    theme();
+    return;
+  }
+  if (id.startsWith("file:")) {
+    open(id.mid(5));
+    return;
+  }
+  if (id.startsWith("create:")) {
+    open(id.mid(7), true);
+    return;
+  }
+  if (id == "open" || id == "commands" || id == "commandLine") {
+    display(id);
+    return;
+  }
+  if (store.path.isEmpty()) {
+    display("open");
+    return;
+  }
+  if (id.startsWith("jump:")) {
+    jump(id.mid(5).toInt());
+    return;
+  }
+  if (id == "undo" || id == "redo" || id == "earlier" || id == "later" ||
+      id.startsWith("change:")) {
+    loading = true;
+    if (history.go(id.startsWith("change:") ? id.mid(7).toInt()
+                                            : history.target(id))) {
+      modal.reset();
+      dirty = true;
+      showTitle();
+      autosave.start(450);
+    } else
+      message("No further change");
+    loading = false;
+    return;
+  }
+  if (id == "save") {
+    if (flush())
+      message("Saved");
+  } else if (id == "copyAll" || id == "copy")
+    edit.markdown.copy(id == "copyAll");
+  else if (id == "paste")
+    edit.paste();
+  else if (id == "next" || id == "previous")
+    find(id == "previous");
+  else
+    display(id);
+}
+
+bool Window::eventFilter(QObject *object, QEvent *event) {
+  if (event->type() != QEvent::KeyPress)
+    return false;
+  auto e = static_cast<QKeyEvent *>(event);
+  auto key = e->key();
+  if (e->modifiers() &
+      (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) {
+    for (auto it = keys.cbegin(); it != keys.cend(); ++it) {
+      if (!it.value().isEmpty() &&
+          QKeySequence(it.value()) == QKeySequence(e->keyCombination())) {
+        if (object == &input && it.key() != "commands" && it.key() != "open" &&
+            it.key() != "settings")
+          return false;
+        history.boundary();
+        dismiss();
+        action(it.key());
+        modal.refresh();
+        return true;
+      }
+    }
+  }
+  if (object == &input) {
+    if (page == "open" && (key == Qt::Key_Return || key == Qt::Key_Enter) &&
+        e->modifiers() & Qt::ShiftModifier) {
+      if (results.count()) {
+        results.setCurrentRow(results.count() - 1);
+        if (results.currentItem()
+                ->data(Qt::UserRole)
+                .toString()
+                .startsWith("create:"))
+          choose();
+      }
+      return true;
+    }
+    if (key == Qt::Key_Escape) {
+      dismiss();
+      if (store.path.isEmpty())
+        message("Ctrl+O   Find or create a note", true);
+      return true;
+    }
+    if (key == Qt::Key_Up || key == Qt::Key_Down || key == Qt::Key_Tab) {
+      int count = results.count();
+      if (count)
+        results.setCurrentRow(
+            (results.currentRow() + count + (key == Qt::Key_Up ? -1 : 1)) %
+            count);
+      return true;
+    }
+    return false;
+  }
+  if (store.path.isEmpty()) {
+    display("open");
+    return true;
+  }
+  if (modal.mode() != "INSERT" || key == Qt::Key_Left || key == Qt::Key_Right ||
+      key == Qt::Key_Up || key == Qt::Key_Down)
+    history.boundary();
+  bool handled = modal.key(e);
+  if (modal.mode() != "INSERT")
+    history.boundary();
+  return handled;
+}
+
+void Window::settings() {
+  QDialog dialog(this);
+  dialog.setWindowFlag(Qt::FramelessWindowHint);
+  dialog.setMinimumWidth(420);
+  dialog.setWindowTitle("Writing settings");
+  dialog.setStyleSheet(QString(R"(
+    QDialog {background:%1;border:1px solid %2}
+    QLabel {color:%3}
+    QComboBox,QSpinBox,QPushButton,QAbstractItemView {background:%2;color:%3;border:none;border-radius:6px;padding:7px 10px;selection-color:%1;selection-background-color:%4}
+    QPushButton:default {background:%4;color:%1}
+    QPushButton:hover,QSpinBox:focus,QComboBox:focus {background:%5;color:%3}
+    QLabel#heading {font-size:20px;font-weight:600;padding-bottom:6px}
+  )")
+                           .arg(bg.name(), bg.lighter(160).name(), fg.name(),
+                                accent.name(), muted.darker(210).name()));
+  QFormLayout form(&dialog);
+  form.setContentsMargins(24, 20, 24, 20);
+  form.setSpacing(14);
+  QLabel heading("Writing settings");
+  heading.setObjectName("heading");
+  form.addRow(&heading);
+  QFontComboBox fonts;
+  fonts.setCurrentFont(edit.font());
+  form.addRow("Typeface", &fonts);
+  QMap<QString, QSpinBox *> controls;
+  auto add = [&](QString name, QString key, int lo, int hi, int value) {
+    auto box = new QSpinBox;
+    box->setRange(lo, hi);
+    box->setValue(value);
+    box->setSuffix(key == "opacity" ? " %" : " px");
+    form.addRow(name, box);
+    controls[key] = box;
+  };
+  add("Text size", "size", 10, 72, edit.font().pixelSize());
+  add("Line spacing", "spacing", 0, 48, setting("spacing", 8).toInt());
+  add("Column width", "width", 300, 2000, widthLimit);
+  add("Side margins", "margin", 8, 220, margin);
+  add("Opacity", "opacity", 30, 100, qRound(bg.alphaF() * 100));
+  QDialogButtonBox buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel |
+                           QDialogButtonBox::RestoreDefaults);
+  for (auto button : buttons.buttons())
+    button->setIcon({});
+  buttons.button(QDialogButtonBox::Save)->setDefault(true);
+  form.addRow(&buttons);
+  connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+  connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+  connect(buttons.button(QDialogButtonBox::RestoreDefaults),
+          &QPushButton::clicked, &dialog, [&] { dialog.done(2); });
+  int answer = dialog.exec();
+  if (answer == 2)
+    state.remove("overrides");
+  if (answer == 1) {
+    state.setValue("overrides/font", fonts.currentFont().family());
+    for (auto it = controls.begin(); it != controls.end(); ++it)
+      state.setValue("overrides/" + it.key(), it.key() == "opacity"
+                                                  ? it.value()->value() / 100.
+                                                  : it.value()->value());
+  }
+  if (answer) {
+    state.sync();
+    theme();
+  }
+}

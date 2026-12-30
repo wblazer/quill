@@ -1,0 +1,105 @@
+namespace quill
+
+@repr(C) @derive(Copy)
+pub struct State {
+    mode: i32
+    count: i32
+    prefix: i32
+    register_key: i32
+}
+
+@repr(C) @derive(Copy)
+pub struct Span {
+    anchor: i32
+    head: i32
+}
+
+@export("quill_enter")
+pub fn enter(mut s: State, mode: i32) {
+    s = State { mode, count: 0, prefix: 0, register_key: 0 }
+}
+
+@export("quill_feed")
+pub fn feed(mut s: State, key: i32) -> bool {
+    if s.prefix == 34 {
+        s.register_key = key
+        s.prefix = 0
+        return false
+    }
+    if s.prefix == 109 && (key == 105 || key == 97 || key == 115 || key == 100) {
+        s.prefix = 256 * s.prefix + key
+        return false
+    }
+    if s.prefix != 0 { return true }
+    if key >= 48 && key <= 57 && (s.count != 0 || key != 48) {
+        if s.count < 1000 { s.count = s.count * 10 + key - 48 }
+        return false
+    }
+    match key {
+        34 | 32 | 103 | 102 | 70 | 116 | 84 | 114 | 109 | 91 | 93 => {
+            s.prefix = key
+            false
+        }
+        _ => true
+    }
+}
+
+@export("quill_span")
+pub fn moved(mut result: Span, anchor: i32, target: i32, extend: bool) {
+    result = Span { anchor: if extend { anchor } else { target }, head: target }
+}
+
+@export("quill_word")
+pub fn word_boundary(phase: i32, current: i32, next: i32, to_end: bool) -> i32 {
+    if next < 0 { return 0 }
+    if to_end {
+        if current == 0 || current == next { return 1 }
+        return 0
+    }
+    if next == 0 { return 2 }
+    if phase == 2 || current != next { return 0 }
+    1
+}
+
+@export("quill_mode")
+pub fn transition(mode: i32, key: i32) -> i32 {
+    if key == 27 { return 0 }
+    if mode == 1 { return mode }
+    match key {
+        118 => if mode == 2 { 0 } else { 2 }
+        105 | 97 | 73 | 65 | 111 | 79 | 99 => 1
+        100 | 121 | 112 | 80 | 82 | 114 | 126 | 96 => 0
+        _ => mode
+    }
+}
+
+test "register and prefix retain the count until execution" {
+    let s = State { mode: 0, count: 0, prefix: 0, register_key: 0 }
+    assert !feed(mut s, 50)
+    assert !feed(mut s, 34)
+    assert !feed(mut s, 97)
+    assert !feed(mut s, 102)
+    assert feed(mut s, 51)
+    assert s.count == 2 && s.register_key == 97 && s.prefix == 102
+}
+
+test "select extends across anchor, escape leaves insert" {
+    let r = Span { anchor: 0, head: 0 }
+    moved(mut r, 3, 1, true)
+    assert r.head == 1 && r.anchor == 3
+    assert transition(1, 27) == 0 && transition(0, 118) == 2
+}
+
+test "word start skips whitespace while word end stops before it" {
+    assert word_boundary(1, 1, 0, false) == 2
+    assert word_boundary(2, 0, 1, false) == 0
+    assert word_boundary(1, 1, 0, true) == 0
+}
+
+test "text object takes a delimiter even when it is a command key" {
+    let s = State { mode: 0, count: 0, prefix: 0, register_key: 0 }
+    assert !feed(mut s, 109)
+    assert !feed(mut s, 105)
+    assert feed(mut s, 34)
+    assert s.prefix == 256 * 109 + 105
+}

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Quill
+GenericName=Markdown Editor
+Comment=Write in a folder of Markdown notes
+Exec=quill %f
+Icon=quill
+Terminal=false
+Categories=Office;TextEditor;
+Keywords=Writing;Markdown;Notes;

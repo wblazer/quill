@@ -1,0 +1,4 @@
+Package {
+    name: "quill"
+    ffi: Ffi { symbols: ["quill_*"] }
+}

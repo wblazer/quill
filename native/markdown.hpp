@@ -1,0 +1,24 @@
+#pragma once
+
+#include <QColor>
+#include <QObject>
+#include <functional>
+
+class QMimeData;
+class QTextEdit;
+
+class Markdown : public QObject {
+public:
+  explicit Markdown(QTextEdit *editor);
+  void setFile(QString absoluteNotePath);
+  void theme(QColor accent, QColor muted);
+  void spacing(int extraPixels);
+  void copy(bool whole);
+  bool pasteImage(const QMimeData *data);
+  std::function<void(QString)> error;
+
+private:
+  class Layout;
+  QTextEdit *editor;
+  Layout *layout;
+};

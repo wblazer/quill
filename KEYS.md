@@ -1,0 +1,74 @@
+# Editing in Quill
+
+Quill uses Helix’s selection-first editing model. A cursor acts on one grapheme. Move or select first, then type the edit. For example, `miw` selects a word, `c` changes it, and `Esc` returns to Normal. Use `v` to extend selections instead of replacing them. Most movements accept a count, as in `3w`.
+
+The application’s configured shortcuts take precedence over modal bindings. Use `Ctrl+O` to open or create a note, `Ctrl+K` for commands, and `Ctrl+,` for settings.
+
+## Navigation
+
+| Keys | Action |
+| --- | --- |
+| `h j k l`, arrows | Left, down, up, right |
+| `w b e` / `W B E` | Next word start, previous start, next end; capitals treat punctuation as part of words |
+| `f` / `F` + character | Select through the next / previous occurrence |
+| `t` / `T` + character | Stop just short of the occurrence |
+| `Alt+.` | Repeat a find, bracket match or heading motion |
+| `gg` / `ge` | Document start / end |
+| `12G` or `12gg` | Line 12 |
+| `gh gs gl` | Line start, first nonblank, last character |
+| `gj gk` | Down / up a visual line |
+| `Ctrl+D` / `Ctrl+U` | Half page down / up |
+| `Ctrl+F` / `Ctrl+B` | Full page down / up, unless bound by the app |
+| `{` / `}` | Previous / next paragraph |
+| `[h` / `]h` | Previous / next Markdown heading |
+| `mm` | Matching bracket |
+| `/`, `n`, `N` | Search by regex, next match, previous match |
+
+## Selections
+
+| Keys | Action |
+| --- | --- |
+| `v`, `Esc` | Toggle Select, return to Normal |
+| `x`, `X` | Select line and extend on repeats, expand to line bounds |
+| `%`, `_`, `;` | Select all, trim selection, collapse to cursor |
+| `Alt+;`, `Alt+:` | Flip selection direction, ensure forward |
+| `mi` / `ma` + `w W p` | Inside / around a word, long word or paragraph |
+| `mi` / `ma` + delimiter | Inside / around brackets or paired quotes |
+| `s`, `S` | Select regex matches inside selections, split on regex |
+| `Alt+S` | Split selections at newlines |
+| `C`, `Alt+Shift+C` | Add a selection below / above |
+| `(`, `)` | Rotate primary selection |
+| `,`, `Alt+,` | Keep only primary, remove primary |
+| `Alt+-` | Merge selections |
+
+Try `%` then `s`, enter a word and press Return. Type `c`, enter replacement text, then `Esc` and `,` to return to one selection.
+
+## Changes
+
+| Keys | Action |
+| --- | --- |
+| `i a I A` | Insert before / after selection, first nonblank / line end |
+| `o O` | Open an indented line below / above |
+| `d c` | Delete / change, saving selected text |
+| `Alt+D`, `Alt+C` | Delete / change without yanking |
+| `y p P R` | Yank, paste after, paste before, replace with yank |
+| `"` + character | Choose a register for the next command. For example `"ay` then `"ap` |
+| `Space y`, `Space p`, `Space P` | Copy primary selection to system clipboard, paste after / before |
+| `r` + character | Replace selected graphemes |
+| `ms` / `md` + delimiter | Surround / remove surrounding delimiters |
+| `` ` ``, `` Alt+` ``, `~` | Lowercase, uppercase, toggle case |
+| `>` / `<`, `J` | Indent / unindent, join lines |
+| `.` | Repeat the last change or typed insertion |
+| `u`, `U` | Undo, redo |
+| `Alt+U`, `Alt+Shift+U` | Earlier / later in chronological history |
+
+## Note commands
+
+| Keys | Action |
+| --- | --- |
+| `Space Space`, `Space o`, `Space f`, `Space b` | Open or create |
+| `Space :`, `Space ?` | Commands |
+| `Space w` | Save |
+| `:` | Command prompt, including `w`, `q`, `wq`, `undo`, `redo`, `earlier`, `later` |
+
+This is a Helix-inspired subset, not an embedded Helix instance. There are no shell filters, macros, language servers, syntax-tree commands or window splits. Native clipboard and input-method operations use the primary cursor; repeat records typed keys, not clipboard contents or input-method commits.
