@@ -4,10 +4,10 @@ A keyboard-first Markdown editor for Linux on Wayland. A file title and a column
 
 ```sh
 nix run github:wblazer/quill
-nix run github:wblazer/quill -- ~/Notes
+nix run github:wblazer/quill -- ~/notes
 ```
 
-**Ctrl+O** finds a note by name or creates one. Enter opens the best match; Shift+Enter creates a different name even when there are matches. Use `/` in a name to create a subfolder. **Ctrl+K** opens commands, including **Choose folder**. The starting folder is `~/Notes`; Quill remembers the last folder, file and position. An existing `.md` file can also be passed directly.
+**Ctrl+O** finds a note by name or creates one. Enter opens the best match; Shift+Enter creates a different name even when there are matches. Use `/` in a name to create a subfolder. **Ctrl+K** opens commands, including **Choose folder**. The starting folder is `~/notes`; Quill remembers the last folder, file and position. An existing `.md` file can also be passed directly.
 
 New notes start in Insert. Existing notes open in Normal. Press `i` to write and `Esc` to return to Normal. **[Editing reference](KEYS.md)** covers selections, counts, registers, motions, text objects, multiple cursors and repeat.
 

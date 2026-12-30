@@ -117,7 +117,7 @@ Window::Window(QString initial) {
   if (initial.isEmpty()) {
     QString folder = state.value("folder").toString();
     if (folder.isEmpty()) {
-      folder = QDir::home().filePath("Notes");
+      folder = QDir::home().filePath("notes");
       QDir().mkpath(folder);
     }
     directory(folder, state.value("file").toString());

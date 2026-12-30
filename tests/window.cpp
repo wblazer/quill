@@ -31,6 +31,23 @@ int main(int argc, char **argv) {
       assert(w.grab().save(QString(argv[1]) + "/" + label + ".png"));
   };
   {
+    Window fresh({});
+    assert(QFileInfo(root.filePath("notes")).isDir());
+    assert(!QFileInfo::exists(root.filePath("Notes")));
+    assert(fresh.close());
+  }
+  {
+    assert(QDir(root.path()).mkdir("Notes"));
+    Window explicitFolder(root.filePath("Notes"));
+    assert(explicitFolder.close());
+  }
+  {
+    Window reopened({});
+    assert(reopened.close());
+    QSettings state(QSettings::IniFormat, QSettings::UserScope, "quill", "state");
+    assert(state.value("folder").toString() == root.filePath("Notes"));
+  }
+  {
     Window w(root.path());
     w.show();
     pauseFor(60);
