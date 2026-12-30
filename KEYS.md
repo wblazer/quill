@@ -26,6 +26,8 @@ The application’s configured shortcuts take precedence over modal bindings. Us
 
 ## Selections
 
+The steady block marks the moving end, even when the selection points left. The rest of the selection stays shaded. `Alt+;` swaps ends without changing the selected text. Only Insert uses a thin caret.
+
 | Keys | Action |
 | --- | --- |
 | `v`, `Esc` | Toggle Select, return to Normal |
@@ -61,6 +63,12 @@ Try `%` then `s`, enter a word and press Return. Type `c`, enter replacement tex
 | `.` | Repeat the last change or typed insertion |
 | `u`, `U` | Undo, redo |
 | `Alt+U`, `Alt+Shift+U` | Earlier / later in chronological history |
+| `Ctrl+Shift+L` | Cycle list style: plain → bullet → numbered → task → plain |
+| `Ctrl+Shift+Enter` | Toggle checked tasks |
+
+List commands work on the current line or each selected line, skipping fenced code. In Insert, Enter continues the marker and indentation, increments numbers and starts new tasks unchecked. Enter on an empty item ends the list. Click a rendered checkbox to toggle it; move onto its line to edit the Markdown.
+
+Both commands are available in `Ctrl+K`. Override `cycleList` and `toggleTask` under `[keys]` in `config.ini` (use `Return` for Enter).
 
 ## Note commands
 

@@ -1,4 +1,5 @@
 #include "modal.hpp"
+#include "caret.hpp"
 #include <QApplication>
 #include <QKeyEvent>
 #include <QTextEdit>
@@ -34,6 +35,81 @@ int main(int argc, char **argv) {
              edit.textCursor().position(), qPrintable(modal.mode()));
   };
 #define VERIFY(expr) check((expr), __LINE__)
+  auto heads = [&] {
+    QList<int> result;
+    for (const auto &extra : edit.extraSelections())
+      if (extra.format.boolProperty(HeadBlock))
+        result.append(extra.cursor.selectionStart());
+    return result;
+  };
+  load("abcdef\nxy\nabcdef\n");
+  type("2lv2l");
+  VERIFY(heads() == QList<int>{4} && edit.textCursor().selectedText() == "cde");
+  press(Qt::Key_Semicolon, ";", Qt::AltModifier);
+  VERIFY(heads() == QList<int>{2} && edit.textCursor().selectedText() == "cde");
+  type("ll");
+  VERIFY(heads() == QList<int>{4} && edit.textCursor().selectedText() == "e");
+  type("l");
+  VERIFY(heads() == QList<int>{5} && edit.textCursor().selectedText() == "ef");
+  press(Qt::Key_Semicolon, ";", Qt::AltModifier);
+  press(Qt::Key_Colon, ":", Qt::AltModifier | Qt::ShiftModifier);
+  VERIFY(heads() == QList<int>{5});
+  type(";h");
+  VERIFY(heads() == QList<int>{4} && edit.textCursor().selectedText() == "ef");
+  type("\x1b");
+  VERIFY(heads() == QList<int>{4} && modal.mode() == "NORMAL");
+  type("jj");
+  VERIFY(heads() == QList<int>{14});
+  type("gg6l");
+  VERIFY(heads() == QList<int>{6});
+  type("l");
+  VERIFY(heads() == QList<int>{7});
+  type("h");
+  VERIFY(heads() == QList<int>{6});
+  type("gg2lvj");
+  VERIFY(heads() == QList<int>{9} && edit.textCursor().selectionStart() == 2);
+  load("abc");
+  type("3l");
+  VERIFY(heads() == QList<int>{3} && !edit.textCursor().hasSelection());
+  type("ggv3l");
+  VERIFY(heads() == QList<int>{2} && edit.textCursor().selectedText() == "abc");
+  load("a👍🏽é🙂b\n");
+  type("lv2l");
+  VERIFY(heads() == QList<int>{7} && edit.textCursor().selectedText() == "👍🏽é🙂");
+  press(Qt::Key_Semicolon, ";", Qt::AltModifier);
+  VERIFY(heads() == QList<int>{1} && edit.extraSelections().first().cursor.selectedText() == "👍🏽");
+  load("a🙂b\nabcdef\n");
+  type("2lj");
+  VERIFY(edit.textCursor().selectedText() == "d");
+  load("# **test**\n");
+  type("4lv3l");
+  VERIFY(heads() == QList<int>{7} && edit.textCursor().selectedText() == "test");
+  load("abcdef\nxyzuvw\n");
+  type("2lv2h\x1b" "C");
+  VERIFY(heads() == QList<int>({0, 7}) && modal.primaryIndex() == 1);
+  type("(");
+  VERIFY(modal.primaryIndex() == 0 && edit.textCursor().position() == 0);
+  type("i");
+  VERIFY(heads().isEmpty() && edit.cursorWidth() == 1);
+  type("Z\x1b");
+  VERIFY(heads() == QList<int>({1, 9}) && edit.textCursor().selectedText() == "abc");
+  load("abcdef\n");
+  type("2lv2laZ\x1b");
+  VERIFY(heads() == QList<int>{5} && edit.textCursor().selectedText() == "cdeZ");
+  load("red green blue\nnext");
+  type("2w");
+  VERIFY(edit.textCursor().selectedText() == "green ");
+  type("w");
+  VERIFY(edit.textCursor().selectedText() == "blue");
+  type("w");
+  VERIFY(edit.textCursor().selectedText() == "next");
+  type("gg2e");
+  VERIFY(edit.textCursor().selectedText() == " green");
+  type("ggwwb");
+  VERIFY(edit.textCursor().selectedText() == "green " && heads() == QList<int>{4});
+  load("red green blue\n");
+  type("4w");
+  VERIFY(heads() == QList<int>{15});
   load("red green blue");
   type("w");
   VERIFY(edit.textCursor().selectedText() == "red ");

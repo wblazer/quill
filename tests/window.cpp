@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "caret.hpp"
 #include <cassert>
 
 static void type(int key, QString text = {}, Qt::KeyboardModifiers mods = {}) {
@@ -165,6 +166,165 @@ int main(int argc, char **argv) {
     input->setText("Recovered");
     type(Qt::Key_Return);
     assert(read("Recovered.md").contains("Local"));
+    assert(w.close());
+  }
+  {
+    QFile file(root.filePath("List.md"));
+    assert(file.open(QFile::WriteOnly));
+    file.write("  first\n  second\nend");
+    file.close();
+    Window w(file.fileName());
+    w.show();
+    pauseFor(60);
+    auto edit = w.findChild<QTextEdit *>();
+    auto c = edit->textCursor();
+    c.setPosition(0);
+    c.setPosition(edit->document()->lastBlock().position(), QTextCursor::KeepAnchor);
+    edit->setTextCursor(c);
+    const auto mods = Qt::ControlModifier | Qt::ShiftModifier;
+    type(Qt::Key_L, {}, mods);
+    assert(edit->toPlainText() == "  - first\n  - second\nend");
+    type(Qt::Key_L, {}, mods);
+    assert(edit->toPlainText() == "  1. first\n  2. second\nend");
+    type(Qt::Key_K, {}, Qt::ControlModifier);
+    w.findChild<QLineEdit *>()->setText("Cycle list");
+    type(Qt::Key_Return);
+    QString tasks = "  - [ ] first\n  - [ ] second\nend";
+    assert(edit->toPlainText() == tasks);
+    type(Qt::Key_Return, {}, mods);
+    assert(edit->toPlainText() == "  - [x] first\n  - [x] second\nend");
+    type(Qt::Key_Z, {}, Qt::ControlModifier);
+    assert(edit->toPlainText() == tasks);
+    edit->moveCursor(QTextCursor::End);
+    pauseFor(10);
+    auto text = edit->document()->firstBlock().layout();
+    auto line = text->lineAt(0);
+    auto point = text->position() + QPointF(line.cursorToX(2) + line.height() / 3, line.height() / 2);
+    QMouseEvent click(QEvent::MouseButtonPress, point, point, Qt::LeftButton,
+                      Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(edit->viewport(), &click);
+    assert(edit->toPlainText() == "  - [x] first\n  - [ ] second\nend");
+    assert(edit->textCursor().atEnd());
+    type(Qt::Key_Z, {}, Qt::ControlModifier);
+    assert(edit->toPlainText() == tasks);
+    assert(w.close());
+  }
+  {
+    QFile file(root.filePath("Directions.md"));
+    assert(file.open(QFile::WriteOnly));
+    file.write("abcdef\r\nxyzuvw\r\n");
+    file.close();
+    Window w(file.fileName());
+    w.show();
+    pauseFor(60);
+    auto edit = w.findChild<QTextEdit *>();
+    auto heads = [&] {
+      QList<int> result;
+      for (const auto &s : edit->extraSelections())
+        if (s.format.boolProperty(HeadBlock))
+          result.append(s.cursor.selectionStart());
+      return result;
+    };
+    auto keys = [](QString text) {
+      for (auto ch : text)
+        type(ch.toUpper().unicode(), ch, ch.isUpper() ? Qt::ShiftModifier : Qt::NoModifier);
+    };
+    keys("2lv2l");
+    type(Qt::Key_Escape);
+    keys("C");
+    assert(heads() == QList<int>({4, 11}));
+    keys("cZ");
+    type(Qt::Key_Escape);
+    assert(edit->toPlainText() == "abZf\nxyZw\n");
+    assert(heads() == QList<int>({3, 8}));
+    keys("u");
+    assert(heads() == QList<int>({4, 11}));
+    assert(edit->textCursor().selectedText() == "zuv");
+    keys("hU");
+    assert(heads() == QList<int>({3, 8}));
+    keys("u,gg2lv2h");
+    type(Qt::Key_Escape);
+    keys("du");
+    assert(edit->textCursor().selectedText() == "abc" && edit->textCursor().position() == 0);
+    keys("gg2lv2l");
+    type(Qt::Key_Escape);
+    keys("iZ");
+    type(Qt::Key_Escape);
+    keys("u");
+    assert(edit->textCursor().selectedText() == "cde" && heads() == QList<int>{2});
+    keys("aZ");
+    type(Qt::Key_Escape);
+    keys("u");
+    assert(edit->textCursor().selectedText() == "cdef" && heads() == QList<int>{5});
+    assert(w.close());
+    assert(read("Directions.md") == "abcdef\r\nxyzuvw\r\n");
+  }
+  {
+    QFile file(root.filePath("Supplies.md"));
+    assert(file.open(QFile::WriteOnly));
+    file.write("- [x] tea\r\n");
+    file.close();
+    Window w(file.fileName());
+    w.show();
+    pauseFor(60);
+    auto edit = w.findChild<QTextEdit *>();
+    auto title = w.findChild<QLabel *>("title");
+    type(Qt::Key_A, "A", Qt::ShiftModifier);
+    type(Qt::Key_Return, "\r");
+    assert(edit->textCursor().positionInBlock() == 6);
+    type(0, "coffee");
+    assert(title->text() == "Supplies");
+    type(Qt::Key_Escape);
+    pauseFor(550);
+    assert(title->text() == "Supplies");
+    assert(read("Supplies.md") == "- [x] tea\r\n- [ ] coffee\r\n");
+    type(Qt::Key_U, "u");
+    assert(edit->toPlainText() == "- [x] tea\n");
+    type(Qt::Key_U, "U", Qt::ShiftModifier);
+    assert(edit->toPlainText() == "- [x] tea\n- [ ] coffee\n");
+    type(Qt::Key_S, {}, Qt::ControlModifier);
+    assert(w.findChild<QLabel *>("notice")->text().isEmpty());
+    assert(w.close());
+  }
+  {
+    QFile note(root.filePath("Search.md"));
+    assert(note.open(QFile::WriteOnly));
+    note.write("start tide\n" + QByteArray("line\n").repeated(40) + "tide");
+    note.close();
+    Window w(note.fileName());
+    w.show();
+    pauseFor(60);
+    auto edit = w.findChild<QTextEdit *>();
+    auto input = w.findChild<QLineEdit *>("query");
+    auto panel = w.findChild<QFrame *>("panel");
+    auto checkPrompt = [&] {
+      assert(input->hasFocus() && !panel->isVisible());
+      int top = input->mapTo(&w, QPoint()).y();
+      assert(top > edit->geometry().bottom() && w.height() - top < 48);
+    };
+    type(Qt::Key_Slash, "/");
+    checkPrompt();
+    type(0, "ti.e");
+    type(Qt::Key_Return);
+    assert(edit->hasFocus() && !input->isVisible());
+    assert(edit->textCursor().selectedText() == "tide");
+    assert(edit->textCursor().selectionStart() == 6);
+    type(Qt::Key_N, "n");
+    auto last = edit->textCursor();
+    assert(last.selectedText() == "tide" && last.selectionStart() > 6);
+    type(Qt::Key_F, {}, Qt::ControlModifier);
+    checkPrompt();
+    assert(edit->cursorRect().top() >= 0);
+    assert(edit->cursorRect().bottom() < edit->viewport()->height());
+    type(0, "line");
+    type(Qt::Key_Escape);
+    assert(edit->hasFocus() && !input->isVisible());
+    assert(edit->textCursor().selectionStart() == last.selectionStart());
+    type(Qt::Key_N, "N", Qt::ShiftModifier);
+    assert(edit->textCursor().selectionStart() == 6);
+    type(Qt::Key_K, {}, Qt::ControlModifier);
+    assert(panel->isVisible() && panel->isAncestorOf(input));
+    type(Qt::Key_Escape);
     assert(w.close());
   }
 }

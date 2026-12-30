@@ -1,5 +1,6 @@
 #pragma once
 #include "history.hpp"
+#include "list.hpp"
 #include "markdown.hpp"
 #include "modal.hpp"
 #include "store.hpp"
@@ -14,7 +15,7 @@ struct Editor : QTextEdit {
 class Window : public QWidget {
   Editor edit;
   Modal modal{&edit};
-  History history{&edit};
+  History history{&edit, &modal};
   QCache<QString, History> buffers{96 * 1024};
   QString currentPath;
   Store store;
@@ -24,6 +25,8 @@ class Window : public QWidget {
   QLabel title, notice;
   QVBoxLayout layout{this};
   QFrame panel{this};
+  QFrame searchBar;
+  QHBoxLayout searchRow{&searchBar};
   QScrollArea *preferences = nullptr;
   QVBoxLayout popup{&panel};
   QLineEdit input;
@@ -49,6 +52,7 @@ class Window : public QWidget {
   void choose();
   void dismiss();
   void action(QString id);
+  void changeList(Lists::Action action, QTextBlock clicked = {});
   void jump(int at);
   void find(bool reverse);
   void showTitle();

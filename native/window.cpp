@@ -70,6 +70,13 @@ Window::Window(QString initial) {
   layout.addWidget(&title);
   layout.addWidget(&edit, 1);
   layout.addWidget(&notice);
+  searchBar.setObjectName("searchBar");
+  searchBar.setFixedHeight(notice.height());
+  searchRow.setContentsMargins(10, 0, 10, 0);
+  searchRow.setSpacing(6);
+  searchRow.addWidget(new QLabel("/"));
+  layout.addWidget(&searchBar);
+  searchBar.hide();
   panel.setObjectName("panel");
   popup.setContentsMargins(10, 8, 10, 10);
   popup.setSpacing(4);
@@ -83,7 +90,11 @@ Window::Window(QString initial) {
   panel.hide();
   input.installEventFilter(this);
   edit.installEventFilter(this);
-  connect(&input, &QLineEdit::textChanged, this, [this] { filter(); });
+  edit.viewport()->installEventFilter(this);
+  connect(&input, &QLineEdit::textChanged, this, [this] {
+    if (page != "search")
+      filter();
+  });
   connect(&input, &QLineEdit::returnPressed, this, [this] { choose(); });
   connect(&results, &QListWidget::itemClicked, this, [this] { choose(); });
   fade.setSingleShot(true);
@@ -107,7 +118,6 @@ Window::Window(QString initial) {
           [this](int at, int removed, int added) {
             if (!loading && history.record(at, removed, added)) {
               dirty = true;
-              showTitle();
               autosave.start(450);
             }
           });
@@ -183,6 +193,9 @@ void Window::theme() {
     #panel QComboBox QAbstractItemView::item {padding:7px 10px;border-radius:6px}
     #panel QComboBox QAbstractItemView::item:selected {background:%2;color:%1}
     QLineEdit#query {padding:10px 12px;font-size:18px}
+    QFrame#searchBar {background:%5;border-radius:6px}
+    #searchBar QLabel {color:%4;font-size:17px}
+    #searchBar QLineEdit#query {padding:0;font-size:15px}
     QListWidget#choices {outline:none}
     QListWidget#choices::item {padding:9px 12px;border-radius:8px}
     QListWidget#choices::item:selected {background:%2;color:%1}
@@ -197,6 +210,7 @@ void Window::theme() {
           {"copyAll", "Ctrl+Shift+C"}, {"copy", "Ctrl+C"},
           {"paste", "Ctrl+V"},         {"search", "Ctrl+F"},
           {"undo", "Ctrl+Z"},          {"redo", "Ctrl+Shift+Z"},
+          {"cycleList", "Ctrl+Shift+L"}, {"toggleTask", "Ctrl+Shift+Return"},
           {"outline", "Ctrl+Shift+O"}, {"close", "Ctrl+Q"}};
   config.beginGroup("keys");
   for (auto &id : config.childKeys())
@@ -238,7 +252,7 @@ void Window::message(QString s, bool sticky) {
 }
 void Window::showTitle() {
   auto name = QFileInfo(store.path).completeBaseName();
-  title.setText(name + (dirty ? "  ·" : ""));
+  title.setText(name);
   title.setToolTip(store.path);
   setWindowTitle(name.isEmpty() ? "Quill" : name + " — Quill");
 }
@@ -283,7 +297,6 @@ bool Window::flush() {
   if (failed)
     notice.clear();
   failed = dirty = false;
-  showTitle();
   track();
   remember();
   return true;
@@ -383,6 +396,12 @@ void Window::duplicate(QString name) {
 }
 
 void Window::dismiss() {
+  if (page == "search") {
+    searchBar.hide();
+    popup.insertWidget(0, &input);
+    input.show();
+    notice.show();
+  }
   page.clear();
   panel.hide();
   if (preferences) {
@@ -430,6 +449,8 @@ void Window::display(QString type) {
     add("Writing settings", "settings");
     add("Go to heading", "outline");
     add("Find in note", "search");
+    add("Cycle list style", "cycleList");
+    add("Toggle task checked", "toggleTask");
     add("Next match", "next");
     add("Previous match", "previous");
     add("Save a copy…", "duplicate");
@@ -468,9 +489,17 @@ void Window::display(QString type) {
     prompt = type == "selectRegex" ? "Select matches" : "Split on matches";
   input.setPlaceholderText(prompt);
   input.setAccessibleName(prompt);
-  filter();
-  panel.raise();
-  panel.show();
+  if (type == "search") {
+    results.clear();
+    notice.hide();
+    searchRow.addWidget(&input, 1);
+    input.show();
+    searchBar.show();
+  } else {
+    filter();
+    panel.raise();
+    panel.show();
+  }
   input.setFocus();
 }
 
@@ -597,6 +626,17 @@ void Window::find(bool reverse) {
   edit.setTextCursor(c);
   modal.refresh();
 }
+void Window::changeList(Lists::Action action, QTextBlock clicked) {
+  if (store.path.isEmpty() || edit.isReadOnly())
+    return;
+  history.boundary();
+  auto ranges = modal.selections();
+  const auto primary = modal.primaryIndex();
+  Lists::change(ranges, action, clicked);
+  modal.restore(ranges, primary);
+  history.boundary();
+}
+
 void Window::action(QString id) {
   if (id == "close") {
     close();
@@ -642,9 +682,7 @@ void Window::action(QString id) {
     loading = true;
     if (history.go(id.startsWith("change:") ? id.mid(7).toInt()
                                             : history.target(id))) {
-      modal.reset();
       dirty = true;
-      showTitle();
       autosave.start(450);
     } else
       message("No further change");
@@ -652,9 +690,10 @@ void Window::action(QString id) {
     return;
   }
   if (id == "save") {
-    if (flush())
-      message("Saved");
-  } else if (id == "copyAll" || id == "copy")
+    flush();
+  } else if (id == "cycleList" || id == "toggleTask")
+    changeList(id == "cycleList" ? Lists::Cycle : Lists::Toggle);
+  else if (id == "copyAll" || id == "copy")
     edit.markdown.copy(id == "copyAll");
   else if (id == "paste")
     edit.paste();
@@ -665,6 +704,16 @@ void Window::action(QString id) {
 }
 
 bool Window::eventFilter(QObject *object, QEvent *event) {
+  if (event->type() == QEvent::MouseButtonPress && object == edit.viewport()) {
+    auto mouse = static_cast<QMouseEvent *>(event);
+    if (mouse->button() == Qt::LeftButton && !edit.isReadOnly()) {
+      auto block = edit.markdown.taskAt(mouse->position());
+      if (block.isValid()) {
+        changeList(Lists::Toggle, block);
+        return true;
+      }
+    }
+  }
   if (event->type() != QEvent::KeyPress)
     return false;
   auto e = static_cast<QKeyEvent *>(event);
@@ -714,12 +763,15 @@ bool Window::eventFilter(QObject *object, QEvent *event) {
   }
   if (store.path.isEmpty())
     return true;
-  if (modal.mode() != "INSERT" || key == Qt::Key_Left || key == Qt::Key_Right ||
+  const bool inserting = modal.mode() == "INSERT";
+  if (!inserting || key == Qt::Key_Left || key == Qt::Key_Right ||
       key == Qt::Key_Up || key == Qt::Key_Down)
     history.boundary();
   bool handled = modal.key(e);
   if (modal.mode() != "INSERT")
     history.boundary();
+  else if (!inserting)
+    history.boundary(true);
   return handled;
 }
 

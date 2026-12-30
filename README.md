@@ -26,7 +26,7 @@ New notes start in Insert. Existing notes open in Normal. Press `i` to write and
 
 ## Files and history
 
-Quill scans visible `.md` files recursively and skips symlinks. It reads UTF-8 and remembers a BOM and the file's newline style. Saves use a sibling temporary file, a flush to disk and atomic replacement after checking the original. A dot by the title marks pending edits. Autosave runs after 450 ms of idle time and on focus loss, note changes and close. An abrupt exit can lose pending edits.
+Quill scans visible `.md` files recursively and skips symlinks. It reads UTF-8 and remembers a BOM and the file's newline style. Saves use a sibling temporary file, a flush to disk and atomic replacement after checking the original. Autosave runs silently after 450 ms of idle time and on focus loss, note changes and close. An abrupt exit can lose pending edits.
 
 An external change reloads a clean note. With local edits, Quill refuses a conflicting save and blocks closing or switching. Use **Save a copy** to keep your version under a new name. Avoid simultaneous writers: an uncooperative writer can still race the final rename.
 
@@ -67,6 +67,8 @@ commands=Ctrl+K
 settings="Ctrl+,"
 copyAll=Ctrl+Shift+C
 outline=Ctrl+Shift+O
+cycleList=Ctrl+Shift+L
+toggleTask=Ctrl+Shift+Return
 ```
 
 Dimensions are logical pixels. `spacing` adds space between lines. `width` limits column width; margins apply on narrower displays. For blur, configure your compositor to match app ID `io.github.quill.Editor`. Key values use Qt single-chord notation. Additional IDs include `save`, `copy`, `paste`, `undo`, `redo`, `earlier`, `later`, `history`, `folder`, `search`, `next`, `previous`, `duplicate` and `close`.

@@ -1,4 +1,6 @@
 #include "modal.hpp"
+#include "caret.hpp"
+#include "list.hpp"
 #include "core.h"
 
 #include <QKeyEvent>
@@ -9,6 +11,7 @@
 #include <QTextBoundaryFinder>
 #include <QTextEdit>
 #include <algorithm>
+#include <cwchar>
 
 namespace {
 using Cursor = QTextCursor;
@@ -53,6 +56,27 @@ int column(const QTextBlock &block, int count) {
   return block.position() + finder.position();
 }
 
+int visualColumn(const QTextBlock &block, int limit, bool fromColumn) {
+  const auto text = block.text();
+  QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, text);
+  int col = 0, offset = 0;
+  while (offset < text.size() && (fromColumn ? col : offset) < limit) {
+    const int next = finder.toNextBoundary();
+    if (next < 0)
+      break;
+    const auto ch = text.at(offset);
+    const auto cp = ch.isHighSurrogate() && offset + 1 < next
+                        ? QChar::surrogateToUcs4(ch, text.at(offset + 1))
+                        : ch.unicode();
+    const int width = ch == '\t' ? 4 - col % 4 : std::max(1, wcwidth(cp));
+    if (fromColumn && col + width > limit)
+      break;
+    col += width;
+    offset = next;
+  }
+  return fromColumn ? block.position() + offset : col;
+}
+
 struct Command {
   int prefix = 0;
   int key = 0;
@@ -67,6 +91,8 @@ struct Modal::Engine {
   QTextEdit *edit;
   quill_State state{};
   Cursors ranges;
+  Cursors insertAnchors;
+  QList<int> columns;
   QHash<int, QStringList> registers;
   bool updating = false;
   bool repeating = false;
@@ -117,7 +143,9 @@ struct Modal::Engine {
       if (!merged.empty() && (merged.last().selectionEnd() > c.selectionStart() ||
                               merged.last().selectionStart() == c.selectionStart())) {
         auto &prev = merged.last();
-        prev = span(prev.selectionStart(), std::max(c.selectionEnd(), prev.selectionEnd()));
+        const int stop = std::max(c.selectionEnd(), prev.selectionEnd());
+        prev = prev.position() < prev.anchor() ? span(stop, prev.selectionStart())
+                                                : span(prev.selectionStart(), stop);
       } else
         merged.append(c);
       if (c.selectionStart() == active)
@@ -134,6 +162,8 @@ struct Modal::Engine {
         ranges[primary].position() == c.position() && ranges[primary].anchor() == c.anchor())
       return;
     ranges = {c};
+    columns.clear();
+    insertAnchors.clear();
     primary = 0;
   }
   void paint() {
@@ -146,11 +176,18 @@ struct Modal::Engine {
     selection.setForeground(edit->palette().highlightedText());
     for (int i = 0; i < ranges.size(); ++i) {
       const auto &c = ranges[i];
-      if (c.hasSelection()) {
-        if (i != primary)
-          extra.append({c, selection});
-      } else if (!edit->isReadOnly() && (state.mode != Insert || i != primary))
-        extra.append({point(head(c)), selection});
+      if (c.hasSelection() && i != primary)
+        extra.append({c, selection});
+      if (edit->isReadOnly() || (state.mode == Insert && i == primary))
+        continue;
+      QTextCharFormat caret;
+      QColor ink = edit->palette().text().color();
+      if (i != primary)
+        ink.setAlpha(175);
+      caret.setBackground(ink);
+      caret.setForeground(ink.lightness() > 128 ? QColor("#181818") : QColor("#fafafa"));
+      caret.setProperty(state.mode == Insert ? InsertBar : HeadBlock, true);
+      extra.append({point(head(c)), caret});
     }
     edit->setExtraSelections(extra);
     const auto actual = edit->textCursor();
@@ -169,20 +206,31 @@ struct Modal::Engine {
       return 0;
     return big || ch.isLetterOrNumber() || ch == '_' ? 1 : 2;
   }
-  int word(int pos, int dir, bool big, bool toEnd) const {
-    int phase = 1;
-    if (dir < 0 || toEnd)
-      pos = step(pos, dir);
-    while (true) {
-      int next = step(pos, dir);
-      if (next == pos)
-        break;
-      phase = quill_word(phase, kind(pos, big), kind(next, big), toEnd || dir < 0);
-      if (phase == 0)
-        break;
+  void word(int &start, int &pos, int dir, bool big, bool toEnd) const {
+    start = pos;
+    auto newline = [&](int p) { return doc()->characterAt(p) == QChar::ParagraphSeparator; };
+    int next = step(pos, dir);
+    while (next != pos && next < end() && newline(next)) {
       pos = next;
+      next = step(pos, dir);
     }
-    return pos;
+    if (newline(pos) && next == end() && dir > 0) {
+      start = pos = end();
+      return;
+    }
+    bool first = true;
+    while (next != pos && next < end()) {
+      if (newline(pos) || newline(next) ||
+          !quill_word(kind(pos, big) == 0 ? 2 : 1, kind(pos, big), kind(next, big),
+                      toEnd || dir < 0)) {
+        if (!first)
+          break;
+        start = next;
+      }
+      first = false;
+      pos = next;
+      next = step(pos, dir);
+    }
   }
   int paired(int p) const {
     const QString pairs = "()[]{}<>";
@@ -255,7 +303,7 @@ struct Modal::Engine {
     }
     return {};
   }
-  Cursor motion(const Cursor &c, const Command &cmd) const {
+  Cursor motion(const Cursor &c, const Command &cmd, int preferred = -1) const {
     int p = head(c), a = anchor(c);
     const int k = cmd.key, n = cmd.count, prefix = cmd.prefix;
     bool extend = state.mode == Select;
@@ -325,18 +373,16 @@ struct Modal::Engine {
       return c;
     else if (QString("wWbBeE").contains(QChar(k))) {
       bool back = k == 'b' || k == 'B', toEnd = k == 'e' || k == 'E';
-      if (!back && !toEnd && c.hasSelection() && p < end() &&
-          (kind(p, k == 'W') == 0 ||
-           (anchor(c) != p && kind(p, k == 'W') != kind(step(p, 1), k == 'W'))))
-        p = step(p, 1);
-      if (!extend)
-        a = p;
-      extend = true;
+      int start = p;
       for (int i = 0; i < n; ++i) {
-        if (i && !back && !toEnd)
-          p = step(p, 1);
-        p = word(p, back ? -1 : 1, QChar(k).isUpper(), toEnd);
+        const int previous = p;
+        word(start, p, back ? -1 : 1, QChar(k).isUpper(), toEnd);
+        if (p == previous)
+          break;
+        if (!extend)
+          a = start;
       }
+      extend = true;
     } else if (k == 'x' || k == 'X') {
       auto first = doc()->findBlock(c.selectionStart());
       auto lastBlock = doc()->findBlock(std::max(c.selectionStart(), c.selectionEnd() - 1));
@@ -352,12 +398,12 @@ struct Modal::Engine {
     } else if (k == 'j' || k == 'k') {
       int row = std::clamp(block.blockNumber() + (k == 'j' ? n : -n), 0, doc()->blockCount() - 1);
       const auto target = doc()->findBlockByNumber(row);
-      p = column(target, graphemes(block.text().left(p - block.position())));
+      p = visualColumn(target, preferred, true);
     } else if (k == 'h' || k == 'l') {
       auto t = at(p);
       t.movePosition(k == 'h' ? Cursor::PreviousCharacter : Cursor::NextCharacter,
                      Cursor::MoveAnchor, n);
-      p = std::clamp(t.position(), block.position(), lineEnd(block));
+      p = t.position();
     } else if (k == '0')
       p = block.position();
     else if (k == '$')
@@ -423,6 +469,19 @@ struct Modal::Engine {
 
   void change(const Command &cmd);
   void run(Command cmd);
+  void leaveInsert() {
+    quill_enter(&state, Normal);
+    for (int i = 0; i < ranges.size(); ++i) {
+      auto &c = ranges[i];
+      if (insertAnchors.size() == ranges.size()) {
+        const auto mark = insertAnchors[i].position();
+        c = mark == c.position() ? point(mark) : span(mark, c.position());
+      } else {
+        c = point(c.position());
+      }
+    }
+    insertAnchors.clear();
+  }
   bool insert(const QString &text);
   bool key(QKeyEvent *event);
 };
@@ -436,6 +495,28 @@ void Modal::reset() {
   quill_enter(&engine->state, Normal);
   engine->ranges.clear();
   refresh();
+}
+QList<QTextCursor> Modal::selections() const { return engine->ranges; }
+QList<QTextCursor> Modal::insertSelections() const {
+  auto ranges = engine->ranges;
+  if (engine->insertAnchors.size() == ranges.size()) {
+    for (int i = 0; i < ranges.size(); ++i) {
+      const auto &mark = engine->insertAnchors[i];
+      int pos = ranges[i].position();
+      if (mark.keepPositionOnInsert())
+        pos = engine->step(pos, 1);
+      ranges[i] = engine->span(mark.position(), pos);
+    }
+  }
+  return ranges;
+}
+int Modal::primaryIndex() const { return engine->primary; }
+void Modal::restore(const QList<QTextCursor> &selections, int primary) {
+  engine->ranges = selections;
+  engine->primary = primary;
+  engine->columns.clear();
+  engine->insertAnchors.clear();
+  engine->paint();
 }
 void Modal::refresh() {
   if (engine->updating)
@@ -494,6 +575,17 @@ void Modal::Engine::change(const Command &cmd) {
       registers[cmd.reg] = values;
   }
   quill_enter(&state, quill_mode(state.mode, k));
+  if (state.mode == Insert) {
+    insertAnchors.clear();
+    if (k == 'i' || k == 'a') {
+      for (const auto &c : std::as_const(ranges)) {
+        const auto selected = c.hasSelection() ? c : point(c.position());
+        auto mark = at(k == 'i' ? selected.selectionEnd() : selected.selectionStart());
+        mark.setKeepPositionOnInsert(k == 'a');
+        insertAnchors.append(mark);
+      }
+    }
+  }
   if (k == 'y') {
     paint();
     return;
@@ -609,7 +701,7 @@ bool Modal::Engine::insert(const QString &text) {
     return false;
   if (!repeating)
     typed.append(text);
-  if (!repeating && ranges.size() == 1)
+  if (!repeating && ranges.size() == 1 && text != "\n")
     return false;
   QScopedValueRollback guard(updating, true);
   auto group = at(0);
@@ -619,7 +711,7 @@ bool Modal::Engine::insert(const QString &text) {
       it->deletePreviousChar();
     else if (text == "\x7f")
       it->deleteChar();
-    else
+    else if (text != "\n" || !Lists::enter(*it))
       it->insertText(text);
   }
   group.endEditBlock();
@@ -629,6 +721,8 @@ bool Modal::Engine::insert(const QString &text) {
 
 void Modal::Engine::run(Command cmd) {
   const int k = cmd.key, pref = cmd.prefix;
+  if (pref || (k != 'j' && k != 'k'))
+    columns.clear();
   if (pref == ' ') {
     static const QHash<int, QString> actions{{'w', "save"},     {'f', "open"}, {'b', "open"},
                                              {' ', "open"},     {'o', "open"}, {':', "commands"},
@@ -679,9 +773,7 @@ void Modal::Engine::run(Command cmd) {
           if (state.mode == Insert) {
             for (const auto &text : std::as_const(typed))
               insert(text);
-            quill_enter(&state, Normal);
-            for (auto &c : ranges)
-              c = point(step(c.position(), -1));
+            leaveInsert();
           }
         }
         paint();
@@ -741,7 +833,8 @@ void Modal::Engine::run(Command cmd) {
           continue;
         int start = column(block, offset);
         int stop = column(block, offset + width);
-        ranges.append(start == stop ? point(start) : span(start, stop));
+        ranges.append(start == stop ? point(start) : c.position() < c.anchor() ? span(stop, start)
+                                                                                : span(start, stop));
         primary = ranges.size() - 1;
       }
     } else if (k == Alt + Qt::Key_Comma) {
@@ -757,8 +850,15 @@ void Modal::Engine::run(Command cmd) {
         cmd = find;
       else if (k >= Alt)
         return;
-      for (auto &c : ranges)
-        c = motion(c, cmd);
+      if ((k == 'j' || k == 'k') && columns.size() != ranges.size()) {
+        columns.clear();
+        for (const auto &c : std::as_const(ranges)) {
+          const auto pos = at(head(c));
+          columns.append(visualColumn(pos.block(), pos.positionInBlock(), false));
+        }
+      }
+      for (int i = 0; i < ranges.size(); ++i)
+        ranges[i] = motion(ranges[i], cmd, columns.value(i, -1));
     }
   } else
     for (auto &c : ranges)
@@ -772,8 +872,7 @@ bool Modal::Engine::key(QKeyEvent *event) {
   const auto mods = event->modifiers();
   if (key == Qt::Key_Escape || (key == Qt::Key_BracketLeft && mods.testFlag(Qt::ControlModifier))) {
     if (state.mode == Insert)
-      for (auto &c : ranges)
-        c = point(c.positionInBlock() ? step(c.position(), -1) : c.position());
+      leaveInsert();
     quill_enter(&state, quill_mode(state.mode, 27));
     paint();
     return true;

@@ -1,4 +1,6 @@
 #include "markdown.hpp"
+#include "caret.hpp"
+#include "list.hpp"
 
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
@@ -13,6 +15,7 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QScrollBar>
 #include <QTextBlock>
 #include <QTextEdit>
 #include <QTimer>
@@ -90,14 +93,13 @@ struct Preview {
   QRectF rect;
 };
 
-struct Row : QTextBlockUserData {
+struct Row : Lists::Context {
   QList<Preview> previews;
-  QString incomingFence;
-  QString fence;
   bool collapsed = false;
   int bullet = -1;
+  int task = -1;
+  bool checked = false;
   bool quote = false;
-  bool inCode() const { return !incomingFence.isEmpty() || !fence.isEmpty(); }
   qreal height = 0;
 };
 
@@ -215,6 +217,19 @@ public:
     return accuracy == Qt::ExactHit ? -1 : block.position() + block.length() - 1;
   }
 
+  QRectF checkbox(const QTextBlock &block) const {
+    auto *data = row(block);
+    if (!data || data->task < 0)
+      return {};
+    auto *text = block.layout();
+    auto line = text->lineForTextPosition(data->task);
+    if (!line.isValid())
+      return {};
+    const auto side = line.height() * .67;
+    return {text->position() + QPointF(line.cursorToX(data->task), line.y() + (line.height() - side) / 2),
+            QSizeF(side, side)};
+  }
+
   void draw(QPainter *painter, const PaintContext &context) override {
     painter->save();
     painter->setRenderHint(QPainter::SmoothPixmapTransform);
@@ -230,6 +245,22 @@ public:
         painter->fillRect(blockBoundingRect(block), tint);
         if (data->collapsed)
           continue;
+      }
+      if (data && data->task >= 0) {
+        auto box = checkbox(block);
+        const QColor lavender("#b3a6cd");
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->translate(box.topLeft());
+        painter->scale(box.width(), box.height());
+        painter->setPen(QPen(lavender, .09));
+        painter->setBrush(data->checked ? QBrush(lavender) : Qt::NoBrush);
+        painter->drawRoundedRect(QRectF(.05, .05, .9, .9), .21, .21);
+        if (data->checked) {
+          painter->setPen(QPen(QColor("#30283e"), .13, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+          painter->drawPolyline(QPolygonF{{.24, .52}, {.43, .71}, {.77, .31}});
+        }
+        painter->restore();
       }
       if (data && data->bullet >= 0 && text->lineCount()) {
         auto line = text->lineForTextPosition(data->bullet);
@@ -247,9 +278,15 @@ public:
       if (data && data->quote)
         painter->fillRect(QRectF(text->position(), QSizeF(3, data->height)), muted);
       QList<QTextLayout::FormatRange> selections;
+      QList<QTextLayout::FormatRange> heads;
       for (const auto &selection : context.selections) {
         int start = selection.cursor.selectionStart() - block.position();
         int end = selection.cursor.selectionEnd() - block.position();
+        if (selection.format.boolProperty(HeadBlock) || selection.format.boolProperty(InsertBar)) {
+          if (start >= 0 && start < block.length())
+            heads.append({start, end - start, selection.format});
+          continue;
+        }
         if (start == end && selection.format.boolProperty(QTextFormat::FullWidthSelection) &&
             start >= 0 && start < block.length()) {
           const auto line = text->lineForTextPosition(start);
@@ -261,7 +298,21 @@ public:
           selections.append({start, end - start, selection.format});
         }
       }
+      for (const auto &head : heads)
+        if (head.format.boolProperty(HeadBlock) && head.start < block.length() - 1)
+          selections.append(head);
       text->draw(painter, {}, selections, context.clip);
+      for (const auto &head : heads) {
+        const bool bar = head.format.boolProperty(InsertBar);
+        if (!bar && head.start < block.length() - 1)
+          continue;
+        const auto line = text->lineForTextPosition(head.start);
+        if (line.isValid()) {
+          const auto pos = text->position() + QPointF(line.cursorToX(head.start), line.y());
+          painter->fillRect(QRectF(pos, QSizeF(bar ? 1. : line.height() * .46, line.height())),
+                            head.format.background());
+        }
+      }
       int cursor = context.cursorPosition - block.position();
       if (context.cursorPosition < -1 && text->preeditAreaPosition() >= 0)
         cursor = text->preeditAreaPosition() - context.cursorPosition - 2;
@@ -307,23 +358,17 @@ private:
     QColor tint = accent;
     tint.setAlpha(22);
     code.setBackground(tint);
-    static const QRegularExpression fence(R"(^ {0,3}(`{3,}|~{3,})(.*)$)");
     static const QRegularExpression heading(R"(^ {0,3}(#{1,6})(?:\s+|$))");
-    static const QRegularExpression prefix(R"(^\s*([-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)");
     static const QRegularExpression quote(R"(^\s*(?:>\s*)+)");
     static const QRegularExpression spans(
         R"re((?<!\\)(?:(`+)(.+?)\1|(!?)\[([^\]]*)\]\((<[^>]+>|(?:[^()\s]|\([^()]*\))+)(?:\s+"[^"]*")?\)|(\*\*|__|~~|\*|_)(?=\S)(.+?)(?<!\s)\6))re");
 
-    const auto boundary = fence.match(source);
-    if (!data.fence.isEmpty()) {
-      if (boundary.hasMatch() && boundary.captured(1).startsWith(data.fence) &&
-          boundary.captured(2).trimmed().isEmpty())
-        data.fence.clear();
+    data.advance(source);
+    if (!data.incomingFence.isEmpty()) {
       data.collapsed = data.fence.isEmpty() && !onLine;
       code.clearBackground();
       add(0, source.size(), data.fence.isEmpty() ? subtle : code);
-    } else if (boundary.hasMatch()) {
-      data.fence = boundary.captured(1);
+    } else if (!data.fence.isEmpty()) {
       data.collapsed = !onLine;
       add(0, source.size(), subtle);
     } else {
@@ -344,13 +389,29 @@ private:
         add(0, source.size(), italic);
         data.quote = !onLine;
         add(0, match.capturedLength(), colored(onLine ? accent : QColor(Qt::transparent)));
-      } else if (auto match = prefix.match(source); match.hasMatch()) {
-        auto marker = colored(accent);
-        marker.setFontWeight(QFont::Bold);
-        add(0, match.capturedLength(), marker);
-        if (!onLine && match.capturedLength(1) == 1) {
-          data.bullet = match.capturedStart(1);
-          add(data.bullet, 1, colored(Qt::transparent));
+      } else if (Lists::Item item(source); !item.marker.isEmpty()) {
+        if (!onLine && item.check >= 0) {
+          data.task = item.indent.size();
+          data.checked = item.checked;
+          auto space = colored(Qt::transparent);
+          QFontMetricsF metrics(document()->defaultFont());
+          space.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+          space.setFontLetterSpacing(metrics.height() - metrics.horizontalAdvance(source[data.task]));
+          add(data.task, 1, space);
+          conceal(data.task + 1, item.body - data.task - 1);
+          if (item.checked) {
+            auto done = subtle;
+            done.setFontStrikeOut(true);
+            add(item.body, source.size() - item.body, done);
+          }
+        } else {
+          auto marker = colored(accent);
+          marker.setFontWeight(QFont::Bold);
+          add(0, item.body, marker);
+          if (!onLine && !item.numbered()) {
+            data.bullet = item.indent.size();
+            add(data.bullet, 1, colored(Qt::transparent));
+          }
         }
       }
       auto matches = spans.globalMatch(source);
@@ -422,7 +483,7 @@ private:
           !text->lineCount()) {
         data = new Row;
         block.setUserData(data);
-        data->incomingFence = data->fence = fence;
+        data->fence = fence;
         highlight(block, *data);
         text->setTextOption(document()->defaultTextOption());
         const qreal inset = data->inCode() ? qMin(14., width / 8) : 0;
@@ -476,6 +537,12 @@ Markdown::Markdown(QTextEdit *editor)
 }
 
 void Markdown::selectionChanged() { layout->selectionTimer.start(0); }
+
+QTextBlock Markdown::taskAt(QPointF point) const {
+  point += QPointF(editor->horizontalScrollBar()->value(), editor->verticalScrollBar()->value());
+  auto block = layout->blockAt(point.y());
+  return layout->checkbox(block).contains(point) ? block : QTextBlock();
+}
 
 void Markdown::setFile(QString path) {
   layout->cache.clear();

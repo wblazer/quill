@@ -1,4 +1,5 @@
 #include "markdown.hpp"
+#include "list.hpp"
 
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
@@ -168,5 +169,90 @@ int main(int argc, char **argv) {
   move(0, 0);
   assert(layout->blockBoundingRect(opening).height() == folded);
   assert(layout->blockBoundingRect(closing).height() == folded);
+  auto enter = [&](QString before, QString after) {
+    int at = before.indexOf('|');
+    before.remove(at, 1);
+    edit.setPlainText(before);
+    QTextCursor c(doc);
+    c.setPosition(at);
+    assert(Lists::enter(c));
+    assert(c.position() == after.indexOf('|'));
+    assert(edit.toPlainText() == after.remove('|'));
+    edit.undo();
+    assert(edit.toPlainText() == before);
+  };
+  enter("  * tea|", "  * tea\n  * |");
+  enter("\t+ red|blue", "\t+ red\n\t+ |blue");
+  enter("09) tea|", "09) tea\n10) |");
+  enter("9. tea|", "9. tea\n10. |");
+  enter("- [X] tea|", "- [X] tea\n- [ ] |");
+  enter("~~~\n- tea\n~~~\n- [ ] cut|lery", "~~~\n- tea\n~~~\n- [ ] cut\n- [ ] |lery");
+  enter("  - [ ] |", "  |");
+  enter("2. |", "|");
+  enter("- |", "|");
+  for (auto source : {"plain", "~~~\n- tea", "````js\n```\n- tea"}) {
+    edit.setPlainText(source);
+    edit.moveCursor(QTextCursor::End);
+    auto c = edit.textCursor();
+    assert(!Lists::enter(c));
+    assert(edit.toPlainText() == source);
+  }
+  edit.setPlainText("  a\n  b\n```\n- c\n```\nd");
+  cursor = QTextCursor(doc);
+  cursor.setPosition(doc->lastBlock().position());
+  cursor.setPosition(0, QTextCursor::KeepAnchor);
+  QList<QTextCursor> ranges{cursor};
+  auto change = [&](Lists::Action action, QString expected) {
+    Lists::change(ranges, action);
+    assert(edit.toPlainText() == expected + "\n```\n- c\n```\nd");
+    assert(ranges.first().position() == 0);
+    assert(ranges.first().anchor() == doc->lastBlock().position());
+  };
+  change(Lists::Cycle, "  - a\n  - b");
+  change(Lists::Cycle, "  1. a\n  2. b");
+  change(Lists::Cycle, "  - [ ] a\n  - [ ] b");
+  change(Lists::Toggle, "  - [x] a\n  - [x] b");
+  change(Lists::Cycle, "  a\n  b");
+  edit.undo();
+  assert(edit.toPlainText() == "  - [x] a\n  - [x] b\n```\n- c\n```\nd");
+  edit.setPlainText("first\nsecond");
+  ranges = {QTextCursor(doc)};
+  ranges[0].select(QTextCursor::Document);
+  Lists::change(ranges, Lists::Cycle);
+  assert(edit.toPlainText() == "- first\n- second");
+  assert(ranges[0].anchor() == 0 && ranges[0].atEnd());
+  Lists::change(ranges, Lists::Cycle);
+  assert(edit.toPlainText() == "1. first\n2. second");
+  assert(ranges[0].anchor() == 0 && ranges[0].atEnd());
+
+  edit.setPlainText("  hello\nworld");
+  ranges = {QTextCursor(doc), QTextCursor(doc), QTextCursor(doc)};
+  ranges[0].setPosition(3);
+  ranges[1].setPosition(6);
+  ranges[2].movePosition(QTextCursor::End);
+  Lists::change(ranges, Lists::Cycle);
+  assert(edit.toPlainText() == "  - hello\n- world");
+  assert(ranges[0].position() == 5 && ranges[1].position() == 8 && ranges[2].atEnd());
+
+  edit.setPlainText("  - [x] tea\nend");
+  edit.moveCursor(QTextCursor::End);
+  app.processEvents();
+  const auto task = doc->firstBlock();
+  const auto h = task.layout()->lineAt(0).height();
+  auto center = task.layout()->position() + QPointF(x(task, 2) + h * .33, h / 2);
+  assert(markdown.taskAt(center) == task);
+  assert(!markdown.taskAt(center + QPointF(h, 0)).isValid());
+  assert(qAbs(x(task, 8) - x(task, 2) - h) < 2);
+  auto struck = [&] {
+    for (auto range : task.layout()->formats())
+      if (range.start == 8 && range.format.fontStrikeOut())
+        return true;
+    return false;
+  };
+  assert(struck());
+  edit.moveCursor(QTextCursor::Start);
+  app.processEvents();
+  assert(!struck() && !markdown.taskAt(center).isValid());
+  assert(x(task, 8) - x(task, 2) > h);
   return 0;
 }

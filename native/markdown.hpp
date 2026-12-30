@@ -5,6 +5,7 @@
 #include <functional>
 
 class QMimeData;
+class QTextBlock;
 class QTextEdit;
 
 class Markdown : public QObject {
@@ -16,6 +17,7 @@ public:
   void selectionChanged();
   void copy(bool whole);
   bool pasteImage(const QMimeData *data);
+  QTextBlock taskAt(QPointF point) const;
   std::function<void(QString)> error;
 
 private:
