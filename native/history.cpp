@@ -102,7 +102,8 @@ bool History::go(int index) {
     c.setPosition(pos, QTextCursor::KeepAnchor);
     cursors.append(c);
   }
-  modal->reset();
+  if (modal->mode() != "SELECT")
+    modal->reset();
   if (!cursors.isEmpty())
     modal->restore(cursors, current.primary);
   return true;

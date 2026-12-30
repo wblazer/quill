@@ -16,7 +16,7 @@ The application’s configured shortcuts take precedence over modal bindings. Us
 | `gg` / `ge` | Document start / end |
 | `12G` or `12gg` | Line 12 |
 | `gh gs gl` | Line start, first nonblank, last character |
-| `gj gk` | Down / up a visual line |
+| `gj gk` | Down / up a logical line (plain `j k` follow wrapping) |
 | `Ctrl+D` / `Ctrl+U` | Half page down / up |
 | `Ctrl+F` / `Ctrl+B` | Full page down / up, unless bound by the app |
 | `{` / `}` | Previous / next paragraph |
@@ -59,12 +59,13 @@ Select mode and multiple selections show the selected word count; the brighter b
 | `Alt+D`, `Alt+C` | Delete / change without yanking |
 | `y p P R` | Yank, paste after, paste before, replace with yank |
 | `"` + character | Choose a register for the next command. For example `"ay` then `"ap` |
-| `Space y`, `Space p`, `Space P` | Copy primary selection to system clipboard, paste after / before |
+| `Space y`, `Space Y` | Copy all selections / primary selection to system clipboard |
+| `Space p`, `Space P` | Paste after / before |
 | `r` + character | Replace selected graphemes |
 | `ms` / `md` + delimiter | Surround / remove surrounding delimiters |
 | `` ` ``, `` Alt+` ``, `~` | Lowercase, uppercase, toggle case |
 | `>` / `<`, `J` | Indent / unindent, join lines |
-| `.` | Repeat the last change or typed insertion |
+| `.` | Repeat the last insertion, including its entry command |
 | `u`, `U` | Undo, redo |
 | `Alt+U`, `Alt+Shift+U` | Earlier / later in chronological history |
 | `Ctrl+Shift+L` | Cycle list style: plain → bullet → numbered → task → plain |
@@ -83,4 +84,4 @@ Both commands are available in `Ctrl+K`. Override `cycleList` and `toggleTask` u
 | `Space w` | Save |
 | `:` | Command prompt, including `w`, `q`, `wq`, `undo`, `redo`, `earlier`, `later` |
 
-This is a Helix-inspired subset, not an embedded Helix instance. There are no shell filters, macros, language servers, syntax-tree commands or window splits. Native clipboard and input-method operations use the primary cursor; repeat records typed keys, not clipboard contents or input-method commits.
+This is a Helix-inspired subset, not an embedded Helix instance. There are no shell filters, macros, language servers, syntax-tree commands or window splits. In Normal and Select, unbound Ctrl+A and Ctrl+X do not select all or cut; numeric increment and decrement are not implemented. Native app clipboard shortcuts and input-method operations use the primary cursor; repeat records typed keys, not clipboard contents or input-method commits.

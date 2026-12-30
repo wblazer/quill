@@ -35,7 +35,7 @@ class Window : public QWidget {
   QListWidget results;
   QTimer autosave, fade, debounce;
   QFileSystemWatcher watcher;
-  QString page, query;
+  QString page;
   QList<QTextCursor> original, matches;
   int originalPrimary = 0, originalScroll = 0, matchIndex = 0;
   bool showStats = true;

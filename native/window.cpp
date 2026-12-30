@@ -605,15 +605,14 @@ void Window::choose() {
     id = aliases.value(value, id);
   }
   if (type == "search" || type == "selectRegex") {
-    if (value.isEmpty() && type == "search" && !query.isEmpty())
-      input.setText(query);
+    if (value.isEmpty() && type == "search")
+      input.setText(modal.searchPattern());
     if (matches.isEmpty()) {
       if (input.text().isEmpty())
         dismiss();
       return;
     }
-    if (type == "search")
-      query = input.text();
+    modal.setSearchPattern(input.text());
     original.clear();
     dismiss();
     return;
@@ -667,9 +666,9 @@ void Window::updateStats() {
   stats.setVisible(visible);
 }
 
-static QRegularExpression patternFor(const QString &value, bool scoped) {
+static QRegularExpression patternFor(const QString &value) {
   QRegularExpression::PatternOptions options = QRegularExpression::UseUnicodePropertiesOption;
-  if (!scoped && value == value.toLower())
+  if (value == value.toLower())
     options |= QRegularExpression::CaseInsensitiveOption;
   return QRegularExpression(value, options);
 }
@@ -688,14 +687,15 @@ static int nextMatch(const QList<QTextCursor> &hits, const QTextCursor &from, bo
     return hits.size() - 1;
   }
   for (int i = 0; i < hits.size(); ++i)
-    if (hits[i].selectionStart() >= from.selectionEnd())
+    if (hits[i].selectionStart() >= from.selectionEnd() &&
+        hits[i].selectionStart() > from.selectionStart())
       return i;
   return 0;
 }
 
 void Window::preview() {
   const bool scoped = page == "selectRegex";
-  const auto re = patternFor(input.text(), scoped);
+  const auto re = patternFor(input.text());
   matches = modal.matches(scoped ? original : QList<QTextCursor>{wholeNote(edit.document())}, re);
   if (matches.isEmpty()) {
     modal.restore(original, originalPrimary);
@@ -717,15 +717,21 @@ void Window::showMatch() {
 }
 
 void Window::find(bool reverse) {
+  const auto query = modal.searchPattern();
   if (query.isEmpty())
     return;
-  const auto hits = modal.matches({wholeNote(edit.document())}, patternFor(query, false));
+  const auto hits = modal.matches({wholeNote(edit.document())}, patternFor(query));
   if (hits.isEmpty()) {
     message("No matches");
     return;
   }
   const int index = nextMatch(hits, edit.textCursor(), reverse);
-  modal.restore({hits.at(index)}, 0);
+  if (modal.mode() == "SELECT") {
+    auto selections = modal.selections();
+    selections.append(hits.at(index));
+    modal.restore(selections, selections.size() - 1);
+  } else
+    modal.restore({hits.at(index)}, 0);
   edit.ensureCursorVisible();
   if (showStats)
     message(QString("%1/%2").arg(index + 1).arg(hits.size()));
@@ -881,8 +887,7 @@ bool Window::eventFilter(QObject *object, QEvent *event) {
   if (store.path.isEmpty())
     return true;
   const bool inserting = modal.mode() == "INSERT";
-  if (!inserting || key == Qt::Key_Left || key == Qt::Key_Right ||
-      key == Qt::Key_Up || key == Qt::Key_Down)
+  if (!inserting)
     history.boundary();
   bool handled = modal.key(e);
   if (modal.mode() != "INSERT")

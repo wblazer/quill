@@ -16,6 +16,8 @@ build/core.h build/libcore.a &: core/package.blood $(wildcard core/src/*.blood) 
 build/modal.o: build/core.h
 build/test-modal: build/libcore.a
 build/test-window: $(filter-out build/main.o,$(HOST)) build/libcore.a build/liboutline.a
+build/helix-driver: tests/helix/driver.cpp $(filter-out build/main.o,$(HOST)) build/libcore.a build/liboutline.a
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ $(LDLIBS) -o $@
 build/%.o: native/%.cpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 

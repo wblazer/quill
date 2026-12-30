@@ -20,6 +20,8 @@ public:
   int primaryIndex() const;
   void restore(const QList<QTextCursor> &, int primary);
   QString mode() const;
+  QString searchPattern() const;
+  void setSearchPattern(const QString &);
   QList<QTextCursor> matches(const QList<QTextCursor> &, const QRegularExpression &) const;
   void regex(QString pattern, bool split);
   std::function<void(QString)> action;
