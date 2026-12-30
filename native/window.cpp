@@ -69,12 +69,18 @@ Window::Window(QString initial) {
   layout.setSpacing(16);
   layout.addWidget(&title);
   layout.addWidget(&edit, 1);
-  layout.addWidget(&notice);
+  stats.setObjectName("stats");
+  stats.hide();
+  footer.addWidget(&notice, 1);
+  footer.addWidget(&stats);
+  layout.addLayout(&footer);
   searchBar.setObjectName("searchBar");
   searchBar.setFixedHeight(notice.height());
   searchRow.setContentsMargins(10, 0, 10, 0);
   searchRow.setSpacing(6);
-  searchRow.addWidget(new QLabel("/"));
+  searchRow.addWidget(&searchPrefix);
+  matchCount.setObjectName("matches");
+  searchRow.addWidget(&matchCount);
   layout.addWidget(&searchBar);
   searchBar.hide();
   panel.setObjectName("panel");
@@ -92,7 +98,9 @@ Window::Window(QString initial) {
   edit.installEventFilter(this);
   edit.viewport()->installEventFilter(this);
   connect(&input, &QLineEdit::textChanged, this, [this] {
-    if (page != "search")
+    if (searchBar.isVisible())
+      preview();
+    else
       filter();
   });
   connect(&input, &QLineEdit::returnPressed, this, [this] { choose(); });
@@ -123,7 +131,10 @@ Window::Window(QString initial) {
           });
   edit.markdown.error = [this](QString s) { message(s); };
   modal.action = [this](QString s) { action(s); };
-  modal.selectionChanged = [this] { edit.markdown.selectionChanged(); };
+  modal.selectionChanged = [this] {
+    edit.markdown.selectionChanged();
+    updateStats();
+  };
   theme();
   if (initial.isEmpty()) {
     QString folder = state.value("folder").toString();
@@ -148,6 +159,8 @@ QVariant Window::setting(QString key, QVariant fallback) const {
 
 void Window::theme() {
   config.sync();
+  showStats = setting("showStats", true).toBool();
+  updateStats();
   auto color = [&](QString k, QString fallback) {
     QColor c(config.value("colors/" + k, fallback).toString());
     return c.isValid() ? c : QColor(fallback);
@@ -173,7 +186,7 @@ void Window::theme() {
   setStyleSheet(QString(R"(
     QLineEdit#query, QListWidget#choices, QTextEdit#source {color:%1;background:transparent;border:none;selection-background-color:%2;selection-color:%1}
     QLabel#title {color:%7;font-size:14px;font-weight:500}
-    QLabel#notice {color:%4;font-size:14px}
+    QLabel#notice, QLabel#stats, #searchBar QLabel#matches {color:%4;font-size:14px}
     QFrame#panel {background:%5;border:1px solid %2;border-radius:16px}
     #panel QScrollArea {background:transparent}
     #panel QLabel {color:%1}
@@ -311,6 +324,8 @@ void Window::closeEvent(QCloseEvent *e) {
   e->accept();
 }
 void Window::load(int pos) {
+  if (!original.isEmpty())
+    dismiss();
   loading = true;
   if (!currentPath.isEmpty() && currentPath != store.path && !dirty) {
     history.boundary();
@@ -396,13 +411,20 @@ void Window::duplicate(QString name) {
 }
 
 void Window::dismiss() {
-  if (page == "search") {
+  if (!original.isEmpty()) {
+    modal.restore(original, originalPrimary);
+    edit.verticalScrollBar()->setValue(originalScroll);
+    original.clear();
+  }
+  if (page == "search" || page == "selectRegex") {
+    matches.clear();
     searchBar.hide();
     popup.insertWidget(0, &input);
     input.show();
     notice.show();
   }
   page.clear();
+  updateStats();
   panel.hide();
   if (preferences) {
     preferences->hide();
@@ -449,6 +471,8 @@ void Window::display(QString type) {
     add("Writing settings", "settings");
     add("Go to heading", "outline");
     add("Find in note", "search");
+    add("Selection word count", "wordCount");
+    add(showStats ? "Hide contextual counts" : "Show contextual counts", "toggleStats");
     add("Cycle list style", "cycleList");
     add("Toggle task checked", "toggleTask");
     add("Next match", "next");
@@ -489,10 +513,16 @@ void Window::display(QString type) {
     prompt = type == "selectRegex" ? "Select matches" : "Split on matches";
   input.setPlaceholderText(prompt);
   input.setAccessibleName(prompt);
-  if (type == "search") {
+  if (type == "search" || type == "selectRegex") {
+    original = modal.selections();
+    originalPrimary = modal.primaryIndex();
+    originalScroll = edit.verticalScrollBar()->value();
+    searchPrefix.setText(type == "search" ? "/" : "s");
+    matchCount.clear();
+    stats.hide();
     results.clear();
     notice.hide();
-    searchRow.addWidget(&input, 1);
+    searchRow.insertWidget(1, &input, 1);
     input.show();
     searchBar.show();
   } else {
@@ -571,16 +601,23 @@ void Window::choose() {
         {"redo", "redo"},       {"open", "open"}};
     id = aliases.value(value, id);
   }
-  if (type == "search") {
-    if (!value.isEmpty())
-      query = value;
+  if (type == "search" || type == "selectRegex") {
+    if (value.isEmpty() && type == "search" && !query.isEmpty())
+      input.setText(query);
+    if (matches.isEmpty()) {
+      if (input.text().isEmpty())
+        dismiss();
+      return;
+    }
+    if (type == "search")
+      query = input.text();
+    original.clear();
     dismiss();
-    find(false);
     return;
   }
-  if (type == "selectRegex" || type == "splitRegex") {
+  if (type == "splitRegex") {
     dismiss();
-    modal.regex(value, type == "splitRegex");
+    modal.regex(value, true);
     return;
   }
   if (type == "duplicate" && !value.trimmed().isEmpty()) {
@@ -602,29 +639,95 @@ void Window::jump(int at) {
   edit.ensureCursorVisible();
   modal.refresh();
 }
+QString Window::selectionStats() const {
+  const auto ranges = modal.selections();
+  static const QRegularExpression word(R"([\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['’][\p{L}\p{M}\p{N}]+)*)");
+  int count = 0;
+  for (const auto &range : ranges) {
+    auto words = word.globalMatch(range.selectedText());
+    while (words.hasNext()) {
+      words.next();
+      ++count;
+    }
+  }
+  const auto total = QString::number(count) + (count == 1 ? " word" : " words");
+  if (ranges.size() <= 1)
+    return total;
+  return QString("Selection %1/%2  ·  %3").arg(modal.primaryIndex() + 1).arg(ranges.size()).arg(total);
+}
+
+void Window::updateStats() {
+  const bool visible = showStats && page != "search" && page != "selectRegex" &&
+                       (modal.mode() == "SELECT" || modal.selections().size() > 1);
+  if (visible)
+    stats.setText(selectionStats());
+  stats.setVisible(visible);
+}
+
+static QRegularExpression patternFor(const QString &value, bool scoped) {
+  QRegularExpression::PatternOptions options = QRegularExpression::UseUnicodePropertiesOption;
+  if (!scoped && value == value.toLower())
+    options |= QRegularExpression::CaseInsensitiveOption;
+  return QRegularExpression(value, options);
+}
+
+static QTextCursor wholeNote(QTextDocument *doc) {
+  QTextCursor cursor(doc);
+  cursor.select(QTextCursor::Document);
+  return cursor;
+}
+
+static int nextMatch(const QList<QTextCursor> &hits, const QTextCursor &from, bool reverse) {
+  if (reverse) {
+    for (int i = hits.size() - 1; i >= 0; --i)
+      if (hits[i].selectionEnd() <= from.selectionStart())
+        return i;
+    return hits.size() - 1;
+  }
+  for (int i = 0; i < hits.size(); ++i)
+    if (hits[i].selectionStart() >= from.selectionEnd())
+      return i;
+  return 0;
+}
+
+void Window::preview() {
+  const bool scoped = page == "selectRegex";
+  const auto re = patternFor(input.text(), scoped);
+  matches = modal.matches(scoped ? original : QList<QTextCursor>{wholeNote(edit.document())}, re);
+  if (matches.isEmpty()) {
+    modal.restore(original, originalPrimary);
+    edit.verticalScrollBar()->setValue(originalScroll);
+    matchCount.setText(input.text().isEmpty() ? "" : re.isValid() ? "No matches" : "Invalid pattern");
+    return;
+  }
+  matchIndex = scoped ? 0 : nextMatch(matches, original.at(originalPrimary), false);
+  showMatch();
+}
+
+void Window::showMatch() {
+  if (page == "selectRegex")
+    modal.restore(matches, matchIndex);
+  else
+    modal.restore({matches.at(matchIndex)}, 0);
+  edit.ensureCursorVisible();
+  matchCount.setText(showStats ? QString("%1/%2").arg(matchIndex + 1).arg(matches.size()) : "");
+}
+
 void Window::find(bool reverse) {
   if (query.isEmpty()) {
     display("search");
     return;
   }
-  QRegularExpression re(query, query == query.toLower()
-                                   ? QRegularExpression::CaseInsensitiveOption
-                                   : QRegularExpression::NoPatternOption);
-  if (!re.isValid()) {
-    message(re.errorString());
+  const auto hits = modal.matches({wholeNote(edit.document())}, patternFor(query, false));
+  if (hits.isEmpty()) {
+    message("No matches");
     return;
   }
-  auto dir = reverse ? QTextDocument::FindBackward : QTextDocument::FindFlags();
-  auto c = edit.document()->find(re, edit.textCursor(), dir);
-  if (c.isNull())
-    c = edit.document()->find(
-        re, reverse ? edit.document()->characterCount() - 1 : 0, dir);
-  if (c.isNull()) {
-    message("No match");
-    return;
-  }
-  edit.setTextCursor(c);
-  modal.refresh();
+  const int index = nextMatch(hits, edit.textCursor(), reverse);
+  modal.restore({hits.at(index)}, 0);
+  edit.ensureCursorVisible();
+  if (showStats)
+    message(QString("%1/%2").arg(index + 1).arg(hits.size()));
 }
 void Window::changeList(Lists::Action action, QTextBlock clicked) {
   if (store.path.isEmpty() || edit.isReadOnly())
@@ -689,7 +792,13 @@ void Window::action(QString id) {
     loading = false;
     return;
   }
-  if (id == "save") {
+  if (id == "wordCount")
+    message(selectionStats());
+  else if (id == "toggleStats") {
+    showStats = !showStats;
+    state.setValue("overrides/showStats", showStats);
+    updateStats();
+  } else if (id == "save") {
     flush();
   } else if (id == "cycleList" || id == "toggleTask")
     changeList(id == "cycleList" ? Lists::Cycle : Lists::Toggle);
@@ -705,6 +814,8 @@ void Window::action(QString id) {
 
 bool Window::eventFilter(QObject *object, QEvent *event) {
   if (event->type() == QEvent::MouseButtonPress && object == edit.viewport()) {
+    if (searchBar.isVisible())
+      dismiss();
     auto mouse = static_cast<QMouseEvent *>(event);
     if (mouse->button() == Qt::LeftButton && !edit.isReadOnly()) {
       auto block = edit.markdown.taskAt(mouse->position());
@@ -752,6 +863,11 @@ bool Window::eventFilter(QObject *object, QEvent *event) {
       return true;
     }
     if (key == Qt::Key_Up || key == Qt::Key_Down || key == Qt::Key_Tab) {
+      if (searchBar.isVisible() && !matches.isEmpty()) {
+        matchIndex = (matchIndex + matches.size() + (key == Qt::Key_Up ? -1 : 1)) % matches.size();
+        showMatch();
+        return true;
+      }
       int count = results.count();
       if (count)
         results.setCurrentRow(

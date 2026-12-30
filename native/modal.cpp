@@ -443,12 +443,11 @@ struct Modal::Engine {
       owner->action(name);
   }
 
-  void regex(const QString &pattern, bool split) {
-    QRegularExpression re(pattern, QRegularExpression::UseUnicodePropertiesOption);
-    if (!re.isValid() || pattern.isEmpty())
-      return;
+  Cursors matches(const Cursors &scope, const QRegularExpression &re, bool split) const {
     Cursors result;
-    for (const auto &c : std::as_const(ranges)) {
+    if (!re.isValid() || re.pattern().isEmpty())
+      return result;
+    for (const auto &c : scope) {
       const auto text = plain(c);
       auto matches = re.globalMatch(text);
       int offset = c.selectionStart(), prev = 0;
@@ -464,6 +463,12 @@ struct Modal::Engine {
       if (split && prev < text.size())
         result.append(span(offset + prev, c.selectionEnd()));
     }
+    return result;
+  }
+
+  void regex(const QString &pattern, bool split) {
+    QRegularExpression re(pattern, QRegularExpression::UseUnicodePropertiesOption);
+    auto result = matches(ranges, re, split);
     if (result.empty())
       return;
     primary = 0;
@@ -537,6 +542,9 @@ QString Modal::mode() const {
   default:
     return "NORMAL";
   }
+}
+QList<QTextCursor> Modal::matches(const QList<QTextCursor> &scope, const QRegularExpression &re) const {
+  return engine->matches(scope, re, false);
 }
 void Modal::regex(QString pattern, bool split) {
   engine->sync();

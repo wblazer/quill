@@ -22,11 +22,13 @@ class Window : public QWidget {
   QSettings state{QSettings::IniFormat, QSettings::UserScope, "quill", "state"};
   QSettings config{QSettings::IniFormat, QSettings::UserScope, "quill",
                    "config"};
-  QLabel title, notice;
+  QLabel title, notice, stats;
   QVBoxLayout layout{this};
+  QHBoxLayout footer;
   QFrame panel{this};
   QFrame searchBar;
   QHBoxLayout searchRow{&searchBar};
+  QLabel searchPrefix, matchCount;
   QScrollArea *preferences = nullptr;
   QVBoxLayout popup{&panel};
   QLineEdit input;
@@ -34,6 +36,9 @@ class Window : public QWidget {
   QTimer autosave, fade, debounce;
   QFileSystemWatcher watcher;
   QString page, query;
+  QList<QTextCursor> original, matches;
+  int originalPrimary = 0, originalScroll = 0, matchIndex = 0;
+  bool showStats = true;
   struct Row {
     QString label, id, hint;
   };
@@ -55,6 +60,10 @@ class Window : public QWidget {
   void changeList(Lists::Action action, QTextBlock clicked = {});
   void jump(int at);
   void find(bool reverse);
+  void preview();
+  void showMatch();
+  QString selectionStats() const;
+  void updateStats();
   void showTitle();
   void track();
   void checkFile();

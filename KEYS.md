@@ -39,11 +39,15 @@ The steady block marks the moving end, even when the selection points left. The 
 | `s`, `S` | Select regex matches inside selections, split on regex |
 | `Alt+S` | Split selections at newlines |
 | `C`, `Alt+Shift+C` | Add a selection below / above |
-| `(`, `)` | Rotate primary selection |
+| `(`, `)` | Make the previous / next selection primary |
 | `,`, `Alt+,` | Keep only primary, remove primary |
 | `Alt+-` | Merge selections |
 
 Try `%` then `s`, enter a word and press Return. Type `c`, enter replacement text, then `Esc` and `,` to return to one selection.
+
+`/` or `Ctrl+F` searches the whole note. `s` searches only within the existing selections. The footer previews the current match and total as you type. `Up`/`Down` step through matches, `Esc` cancels, and `Enter` keeps the current match (`/`) or all matches (`s`). After `/`, use `n` and `N` to repeat forward and backward.
+
+Select mode and multiple selections show the selected word count; the brighter block is primary. `Ctrl+K` → **Selection word count** works on demand. Use **Hide contextual counts** / **Show contextual counts** or `showStats=false` under `[editor]` to control automatic counts. Search still works without them.
 
 ## Changes
 
