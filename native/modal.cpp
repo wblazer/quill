@@ -168,7 +168,11 @@ struct Modal::Engine {
   }
   void paint() {
     QScopedValueRollback guard(updating, true);
-    edit->setCursorWidth(state.mode == Insert ? 1 : 0);
+    const int width = state.mode == Insert ? 1 : 0;
+    if (edit->cursorWidth() != width) {
+      edit->setCursorWidth(width);
+      edit->viewport()->update();
+    }
     normalize();
     QList<QTextEdit::ExtraSelection> extra;
     QTextCharFormat selection;

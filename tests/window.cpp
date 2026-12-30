@@ -287,6 +287,49 @@ int main(int argc, char **argv) {
     assert(w.close());
   }
   {
+    QFile note(root.filePath("Blank.md"));
+    assert(note.open(QFile::WriteOnly));
+    note.write("first\n\nlast\n");
+    note.close();
+    Window w(note.fileName());
+    w.show();
+    pauseFor(60);
+    auto edit = w.findChild<QTextEdit *>();
+    type(Qt::Key_Escape);
+    auto inkWidth = [&](int row) {
+      pauseFor(40);
+      auto image = w.screen()->grabWindow(w.winId()).toImage();
+      assert(!image.isNull());
+      auto rect = edit->cursorRect(QTextCursor(edit->document()->findBlockByNumber(row)));
+      auto pos = edit->viewport()->mapTo(&w, rect.topLeft());
+      int y = pos.y() + rect.height() / 2;
+      int width = 0;
+      for (int x = pos.x(); x < pos.x() + 24; ++x)
+        width += image.pixelColor(x, y) != image.pixelColor(pos.x() + 25, y);
+      return width;
+    };
+    for (int row : {1, 3}) {
+      auto current = [&] {
+        return edit->document()->findBlock(edit->textCursor().selectionStart()).blockNumber();
+      };
+      for (int i = current(); i < row; ++i)
+        type(Qt::Key_J, "j");
+      assert(current() == row);
+      assert(inkWidth(row) > 1);
+      type(Qt::Key_V, "v");
+      assert(inkWidth(row) > 1);
+      type(Qt::Key_Escape);
+      type(Qt::Key_I, "i");
+      assert(inkWidth(row) <= 1);
+      type(Qt::Key_Escape);
+      assert(inkWidth(row) > 1);
+      type(Qt::Key_A, "a");
+      assert(inkWidth(row) <= 1);
+      type(Qt::Key_Escape);
+    }
+    assert(w.close());
+  }
+  {
     QFile note(root.filePath("Search.md"));
     assert(note.open(QFile::WriteOnly));
     note.write("start tide\n" + QByteArray("line\n").repeated(40) + "tide");
