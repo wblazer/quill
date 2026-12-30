@@ -308,6 +308,7 @@ int main(int argc, char **argv) {
         width += image.pixelColor(x, y) != image.pixelColor(pos.x() + 25, y);
       return width;
     };
+    const int compact = qMax(3, QFontMetrics(edit->font()).horizontalAdvance('i'));
     for (int row : {1, 3}) {
       auto current = [&] {
         return edit->document()->findBlock(edit->textCursor().selectionStart()).blockNumber();
@@ -315,12 +316,14 @@ int main(int argc, char **argv) {
       for (int i = current(); i < row; ++i)
         type(Qt::Key_J, "j");
       assert(current() == row);
-      assert(inkWidth(row) > 1);
+      assert(inkWidth(row) == compact);
       type(Qt::Key_V, "v");
-      assert(inkWidth(row) > 1);
+      assert(inkWidth(row) == compact);
       type(Qt::Key_Escape);
       type(Qt::Key_I, "i");
-      assert(inkWidth(row) <= 1);
+      assert(inkWidth(row) == 1);
+      pauseFor(QApplication::cursorFlashTime() / 2);
+      assert(inkWidth(row) == 1);
       type(Qt::Key_Escape);
       assert(inkWidth(row) > 1);
       type(Qt::Key_A, "a");

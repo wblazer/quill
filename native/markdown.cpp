@@ -234,6 +234,9 @@ public:
     painter->save();
     painter->setRenderHint(QPainter::SmoothPixmapTransform);
     painter->setPen(context.palette.color(QPalette::Text));
+    int caret = context.cursorPosition;
+    if (caret == -1 && editor->hasFocus() && !editor->isReadOnly())
+      caret = editor->textCursor().position();
     for (auto block = blockAt(context.clip.top()); block.isValid(); block = block.next()) {
       const auto *text = block.layout();
       if (context.clip.isValid() && text->position().y() > context.clip.bottom())
@@ -298,9 +301,17 @@ public:
           selections.append({start, end - start, selection.format});
         }
       }
-      for (const auto &head : heads)
-        if (head.format.boolProperty(HeadBlock) && head.start < block.length() - 1)
+      for (const auto &head : heads) {
+        if (!head.format.boolProperty(HeadBlock))
+          continue;
+        if (head.start < block.length() - 1) {
           selections.append(head);
+        } else {
+          for (auto &range : selections)
+            range.length = qMin(range.length, head.start - range.start);
+          selections.removeIf([](const auto &range) { return range.length <= 0; });
+        }
+      }
       text->draw(painter, {}, selections, context.clip);
       for (const auto &head : heads) {
         const bool bar = head.format.boolProperty(InsertBar);
@@ -309,11 +320,11 @@ public:
         const auto line = text->lineForTextPosition(head.start);
         if (line.isValid()) {
           const auto pos = text->position() + QPointF(line.cursorToX(head.start), line.y());
-          painter->fillRect(QRectF(pos, QSizeF(bar ? 1. : line.height() * .46, line.height())),
-                            head.format.background());
+          const int width = bar ? 1 : qMax(3, QFontMetrics(document()->defaultFont()).horizontalAdvance(u'i'));
+          painter->fillRect(QRectF(pos, QSizeF(width, line.height())), head.format.background());
         }
       }
-      int cursor = context.cursorPosition - block.position();
+      int cursor = caret - block.position();
       if (context.cursorPosition < -1 && text->preeditAreaPosition() >= 0)
         cursor = text->preeditAreaPosition() - context.cursorPosition - 2;
       if (editor->cursorWidth() > 0 && cursor >= 0 &&
