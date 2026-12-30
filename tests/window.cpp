@@ -77,6 +77,7 @@ int main(int argc, char **argv) {
     input->setText("Field notes");
     type(Qt::Key_Return);
     assert(edit->hasFocus());
+    assert(edit->cursorWidth() > 0);
     QString source =
         "# Tide tables\n\nBy six, the water had reached the last step. A "
         "little farther out, two cormorants were drying their wings in the "
@@ -85,6 +86,10 @@ int main(int argc, char **argv) {
         "in.\n\n- Low tide at 08:12\n- West wind, 9 knots\n- 14 °C at the "
         "waterline\n";
     type(0, source);
+    type(Qt::Key_Escape);
+    assert(edit->cursorWidth() == 0);
+    type(Qt::Key_V, "v");
+    assert(edit->cursorWidth() == 0);
     type(Qt::Key_Escape);
     pauseFor(550);
     assert(read("Field notes.md") == source.toUtf8());

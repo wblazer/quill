@@ -138,23 +138,19 @@ struct Modal::Engine {
   }
   void paint() {
     QScopedValueRollback guard(updating, true);
+    edit->setCursorWidth(state.mode == Insert ? 1 : 0);
     normalize();
     QList<QTextEdit::ExtraSelection> extra;
-    auto color = edit->palette().highlight().color();
+    QTextCharFormat selection;
+    selection.setBackground(edit->palette().highlight());
+    selection.setForeground(edit->palette().highlightedText());
     for (int i = 0; i < ranges.size(); ++i) {
       const auto &c = ranges[i];
-      if (i != primary && c.hasSelection()) {
-        QTextCharFormat fmt;
-        fmt.setBackground(color);
-        fmt.setForeground(edit->palette().highlightedText());
-        extra.append({c, fmt});
-      }
-      if (state.mode == Insert && i == primary)
-        continue;
-      QTextCharFormat block;
-      block.setBackground(edit->palette().text());
-      block.setForeground(edit->palette().base());
-      extra.append({point(head(c)), block});
+      if (c.hasSelection()) {
+        if (i != primary)
+          extra.append({c, selection});
+      } else if (!edit->isReadOnly() && (state.mode != Insert || i != primary))
+        extra.append({point(head(c)), selection});
     }
     edit->setExtraSelections(extra);
     const auto actual = edit->textCursor();

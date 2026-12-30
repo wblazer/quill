@@ -107,8 +107,10 @@ QTextCharFormat colored(QColor color) {
 
 class Markdown::Layout : public QAbstractTextDocumentLayout {
 public:
-  explicit Layout(QTextDocument *doc) : QAbstractTextDocumentLayout(doc) {}
+  explicit Layout(QTextEdit *editor)
+      : QAbstractTextDocumentLayout(editor->document()), editor(editor) {}
 
+  QTextEdit *editor;
   QString directory;
   QColor accent = QColor("#5689cc");
   QColor headingColor;
@@ -180,6 +182,8 @@ public:
           const auto line = text->lineForTextPosition(start);
           if (line.isValid())
             selections.append({line.textStart(), line.textLength() + 1, selection.format});
+        } else if (start == end && start == block.length() - 1 && !block.next().isValid()) {
+          selections.append({start, 1, selection.format});
         } else if (end > 0 && start < block.length()) {
           selections.append({start, end - start, selection.format});
         }
@@ -188,8 +192,9 @@ public:
       int cursor = context.cursorPosition - block.position();
       if (context.cursorPosition < -1 && text->preeditAreaPosition() >= 0)
         cursor = text->preeditAreaPosition() - context.cursorPosition - 2;
-      if (cursor >= 0 && cursor < block.length() + text->preeditAreaText().size())
-        text->drawCursor(painter, {}, cursor);
+      if (editor->cursorWidth() > 0 && cursor >= 0 &&
+          cursor < block.length() + text->preeditAreaText().size())
+        text->drawCursor(painter, {}, cursor, editor->cursorWidth());
       if (row(block))
         for (const auto &preview : row(block)->previews) {
           const auto target = preview.rect.translated(text->position());
@@ -341,7 +346,7 @@ private:
 };
 
 Markdown::Markdown(QTextEdit *editor)
-    : QObject(editor), editor(editor), layout(new Layout(editor->document())) {
+    : QObject(editor), editor(editor), layout(new Layout(editor)) {
   editor->setAcceptRichText(false);
   editor->document()->setDocumentLayout(layout);
 }
