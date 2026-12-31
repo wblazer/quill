@@ -1,12 +1,6 @@
 #include "history.hpp"
 #include <QSet>
 
-void History::remember() {
-  auto c = edit->textCursor();
-  nodes[head].anchor = c.anchor();
-  nodes[head].pos = c.position();
-}
-
 void History::reset() {
   text = edit->document()->toRawText();
   text.replace(QChar::ParagraphSeparator, '\n');
@@ -14,11 +8,21 @@ void History::reset() {
   nodes = {Point{}};
   nodes.first().time = QDateTime::currentDateTime();
   bytes = 0;
+  grouping = false;
   boundary();
 }
 
-void History::boundary() {
-  remember();
+void History::boundary(bool enteringInsert) {
+  if (enteringInsert && grouping)
+    return;
+  current.ranges.clear();
+  for (const auto &cursor : enteringInsert ? modal->insertSelections() : modal->selections())
+    current.ranges.append({cursor.anchor(), cursor.position()});
+  current.primary = modal->primaryIndex();
+  if (grouping) {
+    nodes[head].after = current;
+    bytes += current.cost();
+  }
   grouping = false;
 }
 
@@ -35,11 +39,12 @@ bool History::record(int at, int removed, int added) {
   if (!grouping) {
     if (nodes.size() > 20000 || bytes > 64 * 1024 * 1024) {
       nodes = {Point{}};
-      nodes.first().pos = nodes.first().anchor = at;
       head = 0;
       bytes = 0;
     }
     Point point;
+    point.before = current;
+    bytes += current.cost();
     point.parent = head;
     point.time = QDateTime::currentDateTime();
     nodes[head].redo = nodes.size();
@@ -71,6 +76,7 @@ void History::apply(int index, bool forward) {
   }
   nodes[nodes[index].parent].redo = index;
   head = forward ? index : nodes[index].parent;
+  current = forward ? nodes[index].after : nodes[index].before;
 }
 
 bool History::go(int index) {
@@ -90,9 +96,16 @@ bool History::go(int index) {
   while (!path.empty())
     apply(path.takeLast(), true);
   auto c = edit->textCursor();
-  c.setPosition(nodes[head].anchor);
-  c.setPosition(nodes[head].pos, QTextCursor::KeepAnchor);
-  edit->setTextCursor(c);
+  QList<QTextCursor> cursors;
+  for (const auto &[anchor, pos] : std::as_const(current.ranges)) {
+    c.setPosition(anchor);
+    c.setPosition(pos, QTextCursor::KeepAnchor);
+    cursors.append(c);
+  }
+  if (modal->mode() != "SELECT")
+    modal->reset();
+  if (!cursors.isEmpty())
+    modal->restore(cursors, current.primary);
   return true;
 }
 

@@ -51,6 +51,7 @@
         nativeBuildInputs = with pkgs; [ blood clang pkg-config qt6.wrapQtAppsHook rustc ];
         RUNE_MD = "${rune}/crates/rune-markdown/src/lib.rs";
         buildInputs = with pkgs; [ qt6.qtbase qt6.qtwayland ];
+        qtWrapperArgs = [ "--set" "QT_QPA_PLATFORMTHEME" "xdgdesktopportal" ];
         BLOOD_STD_STORE = std;
         BLOOD_CC = "${pkgs.clang}/bin/clang";
         preBuild = "export HOME=$TMPDIR";
