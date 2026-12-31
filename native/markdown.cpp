@@ -356,6 +356,13 @@ public:
           selections.removeIf([](const auto &range) { return range.length <= 0; });
         }
       }
+      if (block.length() == 1 && !selections.isEmpty() && text->lineCount()) {
+        const auto line = text->lineAt(0);
+        const auto pos = text->position() + QPointF(line.cursorToX(0), line.y());
+        painter->fillRect(QRectF(pos, QSizeF(blankWidth(), line.height())),
+                          selections.last().format.background());
+        selections.clear();
+      }
       text->draw(painter, {}, selections, context.clip);
       for (const auto &head : heads) {
         const bool bar = head.format.boolProperty(InsertBar);

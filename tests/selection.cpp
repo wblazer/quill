@@ -90,4 +90,25 @@ int main(int argc, char **argv) {
   image = capture();
   assert(edit.verticalScrollBar()->value() > 0);
   checkGap(0, 3, 1, highlight);
+
+  edit.setFont(QFont("DejaVu Sans Mono", 16));
+  edit.setPlainText("\n\n\n\n");
+  const int width = qMax(3, QFontMetrics(doc->defaultFont()).horizontalAdvance(u'i'));
+  for (bool reverse : {false, true}) {
+    edit.setTextCursor(reverse ? range(4, 0) : range(0, 4));
+    const int active = reverse ? 0 : 3;
+    edit.setExtraSelections({{range(active, active + 1), head}});
+    image = capture();
+    for (int i = 0; i < 4; ++i) {
+      const auto *layout = doc->findBlockByNumber(i).layout();
+      const auto pos = layout->position().toPoint();
+      const int height = qRound(layout->lineAt(0).height());
+      for (int y = 0; y < height + 12; ++y) {
+        const QColor fill = y < height ? (i == active ? ink : highlight)
+                                       : (i == 3 ? base : highlight);
+        for (int x = -1; x <= width; ++x)
+          assert(image.pixelColor(pos + QPoint(x, y)) == (x < 0 || x == width ? base : fill));
+      }
+    }
+  }
 }
